@@ -21,4 +21,10 @@ jobs:
           node-version: 22
 
       - name: Check JavaScript syntax
-        run: node --check instagram-engagement-auditor.js
+        run: |
+          node --check instagram-engagement-auditor.js
+          node --check dashboard.mjs
+          node --check report.mjs
+
+      - name: Test scanner and report comparisons offline
+        run: node --test test/*.test.mjs

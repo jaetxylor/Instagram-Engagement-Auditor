@@ -11,7 +11,8 @@
    * Instagram's private web endpoints are undocumented and may change.
    */
 
-  const VERSION = "3.0.0";
+  const VERSION = "3.1.0";
+  const PAGE_SIZE = 50;
   const APP_ID = "936619743392459";
   const CACHE_KEY = "iga_v3_profile_count_cache";
   const PHASES = [
@@ -49,11 +50,15 @@
     warnings: [],
     coverage: null,
     metrics: null,
-    tab: "inactiveHigh",
+    tab: "all",
+    page: 0,
+    postPage: 0,
+    controller: null,
+    cache: null,
     sortKey: "participation",
-    sortDir: "asc",
+    sortDir: "desc",
     settings: {
-      postLimit: 0,
+      postLimit: 12,
       likes: true,
       comments: true,
       refreshCounts: true,
@@ -69,12 +74,20 @@
 
   window.__IG_ENGAGEMENT_AUDITOR__ = S;
 
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
   const rand = (a, b) => Math.floor(a + Math.random() * (Math.max(a, b) - a + 1));
   const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
-  const num = (v, fallback = null) => Number.isFinite(Number(v)) ? Number(v) : fallback;
-  const key = u => String(u?.pk ?? u?.id ?? u?.pk_id ?? "");
-  const iso = ts => ts ? new Date(Number(ts) * 1000).toISOString() : "";
+  const num = (v, fallback = null) => {
+    if (typeof v !== "number" && !(typeof v === "string" && v.trim())) return fallback;
+    return Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : fallback;
+  };
+  const key = u => {
+    const id = u?.pk ?? u?.id ?? u?.pk_id;
+    return typeof id === "string" || typeof id === "number" ? String(id).trim() : "";
+  };
+  const iso = ts => {
+    const date = new Date(num(ts, 0) * 1000);
+    return date.getTime() > 0 ? date.toISOString() : "";
+  };
   const pct = (v, d = 1) => Number.isFinite(v) ? `${v.toFixed(d)}%` : "—";
   const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]));
   const cookie = name => {
@@ -106,72 +119,117 @@
   };
 
   class StopError extends Error {}
+  class SessionError extends Error {}
+  const isTerminalError = e => e instanceof StopError || e instanceof SessionError;
 
-  async function coreCheckpoint() {
-    if (S.cancelled) throw new StopError("Stopped");
-    while (S.paused) {
-      await sleep(250);
-      if (S.cancelled) throw new StopError("Stopped");
+  // There is only one active operation, including during pacing and retry delays.
+  async function waitForScan(ms) {
+    const controller = S.controller = new AbortController();
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, ms);
+        controller.signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new StopError("Stopped"));
+        }, { once: true });
+      });
+    } finally {
+      S.controller = null;
     }
   }
 
-  async function ratioCheckpoint() {
-    if (S.ratioCancelled) throw new StopError("Stopped");
-    while (S.ratioPaused) {
-      await sleep(250);
-      if (S.ratioCancelled) throw new StopError("Stopped");
+  async function checkpoint(ratio) {
+    while (ratio ? S.ratioPaused : S.paused) {
+      if (ratio ? S.ratioCancelled : S.cancelled) throw new StopError("Stopped");
+      await waitForScan(250);
     }
+    if (ratio ? S.ratioCancelled : S.cancelled) throw new StopError("Stopped");
   }
 
-  async function pace(checkpoint = coreCheckpoint) {
-    await checkpoint();
-    if (S.requests) await sleep(rand(S.settings.minDelay, S.settings.maxDelay));
+  const coreCheckpoint = () => checkpoint(false);
+  const ratioCheckpoint = () => checkpoint(true);
+
+  async function pace(check) {
+    await check();
+    if (S.requests) await waitForScan(rand(S.settings.minDelay, S.settings.maxDelay));
     if (S.requests && S.requests % S.settings.longPauseEvery === 0) {
       const ms = rand(S.settings.longPauseMin, S.settings.longPauseMax);
       toast(`Cooling down for ${Math.round(ms / 1000)}s…`, "warn");
-      await sleep(ms);
+      await waitForScan(ms);
     }
-    await checkpoint();
   }
 
-  async function getJSON(path, { retries = 2, ratio = false, unpaced = false } = {}) {
-    const checkpoint = ratio ? ratioCheckpoint : coreCheckpoint;
-    if (!unpaced) await pace(checkpoint);
-    const csrf = cookie("csrftoken") || "";
+  function checkSession() {
+    if (S.me && cookie("ds_user_id") !== S.me.id) {
+      throw new SessionError("The signed-in account changed. Start a new audit.");
+    }
+  }
+
+  async function readResponse(path) {
+    checkSession();
+    const csrf = cookie("csrftoken");
     const headers = { accept: "*/*", "x-ig-app-id": APP_ID, "x-requested-with": "XMLHttpRequest" };
     if (csrf) headers["x-csrftoken"] = csrf;
-
-    let last;
-    for (let i = 0; i <= retries; i++) {
-      try {
-        S.requests++;
-        renderRequestCount();
-        const res = await fetch(path, { credentials: "include", mode: "cors", headers });
-        const text = await res.text();
-        let data = {};
-        try { data = text ? JSON.parse(text) : {}; } catch {}
-        if (res.ok) return data;
-        const msg = data?.message || data?.error_title || text.slice(0, 180) || res.statusText;
-        if (res.status === 429 && i < retries) {
-          toast("Instagram rate-limited the scan. Cooling down before retrying…", "warn", 6000);
-          await sleep(30000);
-          continue;
-        }
-        throw new Error(`${res.status}: ${msg}`);
-      } catch (e) {
-        last = e;
-        if (e instanceof StopError || i >= retries) throw e;
-        await sleep(rand(2500, 5500));
-      }
+    const controller = S.controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      S.requests++;
+      renderRequestCount();
+      const res = await fetch(path, { credentials: "same-origin", mode: "same-origin", headers, signal: controller.signal });
+      const text = await res.text();
+      checkSession();
+      return { res, text };
+    } catch (e) {
+      if (S.cancelled || S.ratioCancelled) throw new StopError("Stopped");
+      if (controller.signal.aborted) throw new Error("Instagram request timed out.");
+      throw e;
+    } finally {
+      clearTimeout(timer);
+      S.controller = null;
     }
-    throw last || new Error("Request failed");
+  }
+
+  function parseResponse(res, text) {
+    let data;
+    try { data = JSON.parse(text); } catch {}
+    const reason = [data?.message, data?.error_type, data?.error_title].join(" ");
+    if (res.status === 429 || /rate[ _-]?limit|please wait a few minutes|feedback_required/i.test(reason)) {
+      throw new SessionError("Instagram limited requests. The scan stopped. Try again later.");
+    }
+    if (res.status === 401 || res.status === 403 || data?.challenge ||
+        /login_required|checkpoint_required|challenge_required/i.test(reason) ||
+        (res.ok && /^\s*</.test(text))) {
+      throw new SessionError("Instagram requires attention. Check your session before restarting the audit.");
+    }
+    if (!res.ok || data?.status === "fail") throw new Error(`Instagram rejected the request (HTTP ${res.status}).`);
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid response from Instagram.");
+    return data;
+  }
+
+  async function getJSON(path, { retries = 2, ratio = false } = {}) {
+    const check = ratio ? ratioCheckpoint : coreCheckpoint;
+    await pace(check);
+    for (let attempt = 0; ; attempt++) {
+      await check();
+      let response;
+      try {
+        response = await readResponse(path);
+      } catch (e) {
+        if (isTerminalError(e) || attempt >= retries) throw e;
+      }
+      await check();
+      if (response && (response.res.status < 500 || attempt >= retries)) {
+        return parseResponse(response.res, response.text);
+      }
+      await waitForScan(rand(2500, 5500));
+    }
   }
 
   function user(u) {
     return {
       id: key(u),
-      username: u?.username || "",
-      fullName: u?.full_name || "",
+      username: String(u?.username ?? ""),
+      fullName: String(u?.full_name ?? ""),
       isPrivate: !!u?.is_private,
       isVerified: !!u?.is_verified,
       pic: u?.profile_pic_url || u?.profile_pic_url_hd || "",
@@ -215,58 +273,76 @@
     phase(name, detail, 100);
   }
 
+  // Surface an incomplete list rather than silently treating it as the whole audience.
+  async function* pages(path, params, field, label, limit) {
+    const cursors = new Set();
+    const query = new URLSearchParams(params);
+    for (let page = 0; page < limit; page++) {
+      const data = await getJSON(`${path}?${query}`);
+      const batch = data[field];
+      if (!Array.isArray(batch)) throw new Error(`Invalid ${label} response. Expected a list of ${field}.`);
+      yield batch;
+
+      const min = field === "comments" && (data.next_min_id ?? data.next_min_id_v2);
+      const next = min || (data.next_max_id ?? data.next_max_id_v2);
+      if (field === "items" && data.more_available === false) return;
+      if (!next && !data.more_available && !data.has_more && !data.has_more_comments) return;
+      if (!next || !batch.length || cursors.has(String(next))) {
+        throw new Error(`Incomplete ${label} list. Instagram did not provide a new page.`);
+      }
+      cursors.add(String(next));
+      query.delete(min ? "max_id" : "min_id");
+      query.set(min ? "min_id" : "max_id", next);
+    }
+    throw new Error(`Incomplete ${label} list. Reached the page limit.`);
+  }
+
   async function relationship(kind, id) {
     const out = new Map();
-    let max = null;
-    for (let page = 0; page < 5000; page++) {
-      const q = new URLSearchParams({ count: "50", search_surface: "follow_list_page" });
-      if (max) q.set("max_id", max);
-      phase(kind, `Loaded ${out.size.toLocaleString()} ${kind}`);
-      const d = await getJSON(`/api/v1/friendships/${encodeURIComponent(id)}/${kind}/?${q}`);
-      const arr = Array.isArray(d?.users) ? d.users : [];
-      arr.forEach(raw => { const u = user(raw); if (u.id) out.set(u.id, u); });
+    const path = `/api/v1/friendships/${encodeURIComponent(id)}/${kind}/`;
+    const params = { count: "50", search_surface: "follow_list_page" };
+    for await (const batch of pages(path, params, "users", kind, 5000)) {
+      for (const raw of batch) {
+        const u = user(raw);
+        if (!u.id) throw new Error(`Incomplete ${kind} list. An account ID was missing.`);
+        out.set(u.id, u);
+      }
       liveCounts(kind, out.size);
-      const next = d?.next_max_id ?? d?.next_max_id_v2 ?? null;
-      if (!next || !arr.length || String(next) === String(max)) break;
-      max = next;
+      phase(kind, `Loaded ${out.size.toLocaleString()} ${kind}`);
     }
     return out;
   }
 
   async function loadPosts(id, limit) {
     const out = [], seen = new Set();
-    let max = null;
-    for (let page = 0; page < 5000; page++) {
-      const q = new URLSearchParams({ count: "12" });
-      if (max) q.set("max_id", max);
-      phase("posts", `Loaded ${out.length.toLocaleString()} posts`);
-      const d = await getJSON(`/api/v1/feed/user/${encodeURIComponent(id)}/?${q}`);
-      const arr = Array.isArray(d?.items) ? d.items : [];
-      for (const raw of arr) {
+    const path = `/api/v1/feed/user/${encodeURIComponent(id)}/`;
+    for await (const batch of pages(path, { count: "12" }, "items", "posts", 5000)) {
+      for (const raw of batch) {
         const p = post(raw);
-        if (p.pk && !seen.has(p.pk)) { seen.add(p.pk); out.push(p); }
+        if (!p.pk) throw new Error("Incomplete post list. A post ID was missing.");
+        if (!seen.has(p.pk)) { seen.add(p.pk); out.push(p); }
         if (limit && out.length >= limit) break;
       }
       liveCounts("posts", out.length);
+      phase("posts", `Loaded ${out.length.toLocaleString()} posts`);
       if (limit && out.length >= limit) break;
-      const next = d?.next_max_id ?? d?.next_max_id_v2 ?? null;
-      if (!d?.more_available || !next || !arr.length || String(next) === String(max)) break;
-      max = next;
     }
-    return limit ? out.slice(0, limit) : out;
+    return out;
   }
 
   async function refreshCounts(p) {
     if (!S.settings.refreshCounts) return;
     try {
       const d = await getJSON(`/api/v1/media/${encodeURIComponent(p.pk)}/info/`, { retries: 0 });
-      const x = Array.isArray(d?.items) ? d.items[0] : null;
-      if (!x) return;
-      p.likesHidden = !!x.like_and_view_counts_disabled;
-      p.likeCount = p.likesHidden ? null : num(x.like_count, p.likeCount);
-      p.commentCount = num(x.comment_count, p.commentCount);
+      const x = Array.isArray(d.items) ? d.items[0] : null;
+      if (!x || typeof x !== "object") throw new Error("Missing post information.");
+      p.likesHidden = !!(x.like_and_view_counts_disabled ?? p.likesHidden);
+      if (p.likesHidden) p.likeCount = null;
+      else if ("like_count" in x) p.likeCount = num(x.like_count);
+      if ("comment_count" in x) p.commentCount = num(x.comment_count);
       p.commentsDisabled = !!(x.comments_disabled ?? p.commentsDisabled);
     } catch (e) {
+      if (isTerminalError(e)) throw e;
       S.warnings.push(`Could not refresh displayed counts for ${p.code || p.pk}: ${e.message}`);
     }
   }
@@ -277,44 +353,36 @@
     return { known: true, expected, returned, pct: p, missing: Math.max(0, expected - returned) };
   }
 
-  async function likers(p) {
-    const out = new Map();
-    let max = null;
-    for (let page = 0; page < 1000; page++) {
-      const q = new URLSearchParams({ count: "200" });
-      if (max) q.set("max_id", max);
-      const d = await getJSON(`/api/v1/media/${encodeURIComponent(p.pk)}/likers/?${q}`);
-      const arr = Array.isArray(d?.users) ? d.users : [];
-      arr.forEach(raw => { const u = user(raw); if (u.id) out.set(u.id, u); });
-      const next = d?.next_max_id ?? d?.next_max_id_v2 ?? null;
-      if (!next || !arr.length || String(next) === String(max)) break;
-      max = next;
+  async function collectInteractions(p, channel) {
+    const likes = channel === "likes";
+    const expected = likes ? p.likeCount : p.commentCount;
+    if (expected === 0) return coverage(0, 0);
+    if (!likes && p.commentsDisabled && expected === null) return coverage(null, 0, false);
+    const path = `/api/v1/media/${encodeURIComponent(p.pk)}/${likes ? "likers" : "comments"}/`;
+    const params = likes ? { count: "200" } : { can_support_threading: "true", permalink_enabled: "false" };
+    const seen = new Set();
+    const record = raw => {
+      const u = user(likes ? raw : raw?.user);
+      if (!u.id) return;
+      const id = likes ? u.id : String(raw.pk ?? raw.id ?? `${u.id}:${raw.created_at ?? ""}:${raw.text ?? ""}`);
+      if (seen.has(id)) return;
+      seen.add(id);
+      touch(statFor(u), p, likes ? "like" : "comment");
+    };
+    try {
+      for await (const batch of pages(path, params, likes ? "users" : "comments", channel, 1000)) {
+        for (const item of batch) {
+          record(item);
+          if (!likes && Array.isArray(item?.preview_child_comments)) item.preview_child_comments.forEach(record);
+        }
+      }
+    } catch (e) {
+      if (isTerminalError(e)) throw e;
+      // Keep observations from earlier pages, but do not certify a partial response.
+      S.warnings.push(`Could not finish ${channel} for ${p.code || p.pk}: ${e.message}`);
+      return coverage(expected, seen.size, false);
     }
-    p.coverage.likes = coverage(p.likeCount, out.size, !p.likesHidden);
-    return [...out.values()];
-  }
-
-  async function comments(p) {
-    const out = [], seen = new Set();
-    let cur = null, param = "min_id";
-    for (let page = 0; page < 1000; page++) {
-      const q = new URLSearchParams({ can_support_threading: "true", permalink_enabled: "false" });
-      if (cur) q.set(param, cur);
-      const d = await getJSON(`/api/v1/media/${encodeURIComponent(p.pk)}/comments/?${q}`);
-      const arr = Array.isArray(d?.comments) ? d.comments : [];
-      const add = c => {
-        const id = String(c?.pk ?? c?.id ?? `${key(c?.user)}:${c?.created_at ?? ""}:${c?.text ?? ""}`);
-        if (!seen.has(id)) { seen.add(id); out.push(c); }
-      };
-      arr.forEach(c => { add(c); (c?.preview_child_comments || []).forEach(add); });
-      const min = d?.next_min_id ?? d?.next_min_id_v2 ?? null;
-      const max = d?.next_max_id ?? d?.next_max_id_v2 ?? null;
-      const next = min || max;
-      if (!next || !arr.length || String(next) === String(cur)) break;
-      cur = next; param = min ? "min_id" : "max_id";
-    }
-    p.coverage.comments = coverage(p.commentCount, out.length, !p.commentsDisabled);
-    return out;
+    return coverage(expected, seen.size, likes ? !p.likesHidden : !p.commentsDisabled);
   }
 
   function initStats() {
@@ -337,6 +405,7 @@
   }
 
   function statFor(u) {
+    if (u.id === S.me?.id) return null;
     if (S.stats.has(u.id)) return S.stats.get(u.id);
     if (!u.id || S.followers.has(u.id)) return null;
     if (!S.other.has(u.id)) {
@@ -367,43 +436,47 @@
   async function scanPost(p, i, total) {
     phase("engagement", `Scanning post ${i + 1}/${total}${p.code ? ` · ${p.code}` : ""}`, Math.round(i / total * 100));
     await refreshCounts(p);
-    if (S.settings.likes) {
-      try { (await likers(p)).forEach(u => touch(statFor(u), p, "like")); }
-      catch (e) { S.warnings.push(`Likes failed for ${p.code || p.pk}: ${e.message}`); p.coverage.likes = { known:false, expected:p.likeCount, returned:0, pct:null }; }
-    }
-    if (S.settings.comments) {
-      try {
-        (await comments(p)).forEach(c => { const u = user(c?.user || {}); if (u.id) touch(statFor(u), p, "comment"); });
-      } catch (e) { S.warnings.push(`Comments failed for ${p.code || p.pk}: ${e.message}`); p.coverage.comments = { known:false, expected:p.commentCount, returned:0, pct:null }; }
-    }
+    if (S.settings.likes) p.coverage.likes = await collectInteractions(p, "likes");
+    if (S.settings.comments) p.coverage.comments = await collectInteractions(p, "comments");
+    await coreCheckpoint();
     phase("engagement", `Completed post ${i + 1}/${total}`, Math.round((i + 1) / total * 100));
-    computeCoverage();
-    renderSummary();
-    renderMetrics();
+    // Empty posts can finish without a network wait. Yield to Stop and Pause.
+    if ((i + 1) % 20 === 0) await waitForScan(0);
+    if (!i || i + 1 === total || Date.now() - S.lastSummaryAt >= 500) {
+      S.lastSummaryAt = Date.now();
+      computeCoverage();
+      renderSummary();
+      renderMetrics();
+    }
   }
 
   function computeCoverage() {
-    let expected = 0, returned = 0, known = 0, high = 0, evaluable = 0, incomplete = 0;
-    const diagnostics = S.posts.map(p => {
-      const rs = [];
-      if (S.settings.likes && p.coverage.likes) rs.push(p.coverage.likes);
-      if (S.settings.comments && p.coverage.comments) rs.push(p.coverage.comments);
-      const ks = rs.filter(r => r.known && Number.isFinite(r.expected));
-      ks.forEach(r => { expected += r.expected; returned += Math.min(r.expected, r.returned); known++; });
-      const allKnown = rs.length > 0 && ks.length === rs.length;
-      const combined = allKnown ? average(ks.map(r => r.pct)) : null;
-      if (allKnown) {
+    const channels = ["likes", "comments"].filter(k => S.settings[k]);
+    let expected = 0, returned = 0, high = 0, evaluable = 0, incomplete = 0;
+    const diagnostics = S.posts.map(post => {
+      const valid = channels.map(k => post.coverage[k]).filter(r => r?.known && Number.isFinite(r.pct));
+      for (const r of valid) {
+        expected += r.expected;
+        returned += Math.min(r.expected, r.returned);
+      }
+      const combined = valid.length && valid.length === channels.length ? average(valid.map(r => r.pct)) : null;
+      if (combined != null) {
         evaluable++;
         if (combined >= 90) high++;
-        if (combined < 99.999) incomplete++;
+        if (combined < 100) incomplete++;
       }
-      return { post:p, combined };
+      return { post, combined };
     });
-    const overall = known ? (expected === 0 ? 100 : clamp(returned / expected * 100, 0, 100)) : null;
-    const highPct = evaluable ? high / evaluable * 100 : null;
-    const level = Number.isFinite(overall) && Number.isFinite(highPct) && overall >= 95 && highPct >= 90 ? "high" :
-      Number.isFinite(overall) && Number.isFinite(highPct) && overall >= 80 && highPct >= 70 ? "medium" : "low";
-    S.coverage = { expected, returned, overall, high, evaluable, highPct, incomplete, level, diagnostics };
+    // The ratio describes known totals only. Unknown posts still count against
+    // confidence, and a single-channel scan cannot establish overall inactivity.
+    const overall = expected > 0 ? clamp(returned / expected * 100, 0, 100) : null;
+    const highPct = S.posts.length ? high / S.posts.length * 100 : null;
+    const unknownPosts = S.posts.length - evaluable;
+    let level = "low";
+    if (channels.length === 2 && overall >= 80 && highPct >= 70) {
+      level = !unknownPosts && overall >= 95 && highPct >= 90 ? "high" : "medium";
+    }
+    S.coverage = { expected, returned, overall, high, evaluable, highPct, incomplete, unknownPosts, level, diagnostics };
     return S.coverage;
   }
 
@@ -419,8 +492,8 @@
     if (!followers || !S.posts.length) return S.metrics = null;
     const sorted = S.posts.slice().sort((a,b) => b.timestamp - a.timestamp);
     const er = p => Number.isFinite(p.likeCount) && Number.isFinite(p.commentCount) ? (p.likeCount + p.commentCount) / followers * 100 : null;
-    const recent = sorted.slice(0,12), recentER = recent.map(er).filter(Number.isFinite), f = iqrFilter(recentER);
     const usable = sorted.filter(p => Number.isFinite(p.likeCount) && Number.isFinite(p.commentCount));
+    const recent = usable.slice(0, 12), recentER = recent.map(er), f = iqrFilter(recentER);
     const totalInteractions = usable.reduce((n,p) => n + p.likeCount + p.commentCount, 0);
     S.metrics = {
       profileER: median(f.kept),
@@ -435,15 +508,27 @@
   }
 
   function cacheLoad() {
-    try { return JSON.parse(localStorage.getItem(CACHE_KEY) || "{}"); } catch { return {}; }
+    if (S.cache) return S.cache;
+    S.cache = Object.create(null);
+    try {
+      const saved = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
+      for (const [id, entry] of Object.entries(saved)) {
+        if (entry?.id === id && Number.isFinite(entry.followers) && Number.isFinite(entry.following)
+            && Number.isFinite(entry.fetchedAt) && Date.now() - entry.fetchedAt <= 7 * 86400000) {
+          S.cache[id] = entry;
+        }
+      }
+    } catch { /* Browser storage may be disabled. */ }
+    return S.cache;
   }
-  function cacheGet(u) {
-    const c = cacheLoad()[u.id];
-    if (!c || Date.now() - c.fetchedAt > 7 * 86400000) return null;
-    return c;
-  }
-  function cachePut(r) {
-    const c = cacheLoad(); c[r.id] = r; localStorage.setItem(CACHE_KEY, JSON.stringify(c));
+
+  function cacheGet(u) { return cacheLoad()[u.id] || null; }
+  function cachePut(r) { cacheLoad()[r.id] = r; S.cacheDirty = true; }
+  function flushCache() {
+    if (!S.cacheDirty) return;
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify(S.cache)); }
+    catch { S.warnings.push("Profile counts are available for this session only. Browser storage is unavailable."); }
+    S.cacheDirty = false;
   }
 
   function parseCounts(d) {
@@ -473,18 +558,23 @@
           const r = { id:u.id, username:u.username, ...c, fetchedAt:Date.now(), source:path.includes("web_profile") ? "web_profile_info" : "user_info" };
           S.enrichment.set(u.id, r); cachePut(r); return r;
         }
-      } catch (e) { last = e; }
+      } catch (e) { if (isTerminalError(e)) throw e; last = e; }
     }
     throw last || new Error("Profile counts unavailable");
   }
 
   function profile(row) {
-    const r = S.enrichment.get(row.id) || cacheGet(row);
+    const source = S.following.get(row.id);
+    const r = S.enrichment.get(row.id) || cacheGet(row) || {
+      followers: source?.profileFollowers, following: source?.profileFollowing
+    };
     const followers = num(r?.followers ?? row.profileFollowers, null);
     const following = num(r?.following ?? row.profileFollowing, null);
     const ok = Number.isFinite(followers) && Number.isFinite(following);
     return {
       ...row,
+      username: row.username || source?.username || "",
+      fullName: row.fullName || source?.fullName || "",
       profileFollowers: followers,
       profileFollowing: following,
       profileAvailable: ok,
@@ -518,39 +608,35 @@
 
   function allFollowerRows() { return [...S.stats.values()].map(row); }
 
-  function relationRow(u, status) {
+  function followingRow(u) {
+    const st = S.stats.get(u.id) || S.other.get(u.id);
+    if (st) return row(st);
     return profile({
-      ...u, followsYou:status !== "Does not follow you", youFollow:status !== "Follower only", mutual:false,
+      ...u, followsYou:false, youFollow:true, mutual:false,
       likes:0, comments:0, likedPosts:0, commentedPosts:0, engagedPosts:0, participation:0, score:0, last:"",
-      confidence:"N/A", confidenceLevel:"na", confidencePct:null, status, statusKey:"relationship"
+      confidence:"N/A", confidenceLevel:"na", confidencePct:null, status:"Does not follow you", statusKey:"relationship"
     });
   }
 
   function rows(tab = S.tab) {
-    const f = allFollowerRows();
-    if (tab === "inactiveHigh") return f.filter(x => x.statusKey === "inactiveHigh");
-    if (tab === "inactiveLikely") return f.filter(x => x.statusKey === "inactiveLikely");
-    if (tab === "uncertain") return f.filter(x => x.statusKey === "uncertain");
-    if (tab === "low") return f.filter(x => x.statusKey === "low");
-    if (tab === "active") return f.filter(x => x.statusKey === "active");
-    if (tab === "all") return f;
-    if (tab === "nonfollowers") return [...S.following.values()].filter(u => !S.followers.has(u.id)).map(u => relationRow(u, "Does not follow you"));
-    if (tab === "fans") return [...S.followers.values()].filter(u => !S.following.has(u.id)).map(u => S.stats.has(u.id) ? row(S.stats.get(u.id)) : relationRow(u,"Follower only"));
+    if (tab === "nonfollowers") return [...S.following.values()].filter(u => !S.followers.has(u.id)).map(followingRow);
     if (tab === "other") return [...S.other.values()].map(row);
-    if (tab === "ratioHigher") return [...S.following.values()].map(u => {
-      const st = S.stats.get(u.id); return st ? row(st) : relationRow(u, S.followers.has(u.id) ? "Follower" : "Does not follow you");
-    }).filter(x => x.moreFollowing);
-    return f;
+    if (tab === "ratioHigher") return [...S.following.values()].map(followingRow).filter(x => x.moreFollowing);
+    const followers = allFollowerRows();
+    if (tab === "all") return followers;
+    if (tab === "fans") return followers.filter(x => !x.youFollow);
+    return followers.filter(x => x.statusKey === tab);
   }
 
   function filteredRows() {
     let out = rows();
-    const q = ($("#search")?.value || "").trim().toLowerCase();
+    const q = ($("#search")?.value || "").trim().replace(/^@/, "").toLowerCase();
     const mutual = !!$("#mutualOnly")?.checked;
     if (q) out = out.filter(x => x.username.toLowerCase().includes(q) || x.fullName.toLowerCase().includes(q));
     if (mutual) out = out.filter(x => x.mutual);
     out.sort((a,b) => {
       const av = a[S.sortKey], bv = b[S.sortKey];
+      if (av == null || bv == null) return (av == null) - (bv == null);
       const n = typeof av === "number" && typeof bv === "number" ? av - bv : String(av ?? "").localeCompare(String(bv ?? ""));
       return S.sortDir === "asc" ? n : -n;
     });
@@ -559,7 +645,7 @@
 
   function ratioCandidates(scope) {
     let base;
-    if (scope === "allFollowing") base = [...S.following.values()].map(u => relationRow(u, S.followers.has(u.id) ? "Follower" : "Does not follow you"));
+    if (scope === "allFollowing") return [...S.following.values()];
     else if (scope === "current") base = filteredRows();
     else base = rows(scope);
     const seen = new Set(), out = [];
@@ -576,27 +662,37 @@
     const list = ratioCandidates(scope);
     if (!list.length) return toast("No followed accounts in this scope.", "warn");
     S.ratioRunning = true; S.ratioCancelled = false; S.ratioPaused = false;
-    ratioControls();
-    let failed = 0, cached = 0;
-    for (let i = 0; i < list.length; i++) {
-      try {
+    controls();
+    let failed = 0, cached = 0, done = 0;
+    $("#ratioBar span").style.width = "0%";
+    $("#ratioPct").textContent = "0%";
+    $("#ratioStatus").textContent = "Checking profiles…";
+    try {
+      for (const u of list) {
         await ratioCheckpoint();
-        const u = list[i];
         if (S.enrichment.has(u.id) || cacheGet(u) || (Number.isFinite(u.profileFollowers) && Number.isFinite(u.profileFollowing))) cached++;
-        try { await enrich(u); } catch { failed++; }
-        const done = i + 1, p = done / list.length * 100;
+        try { await enrich(u); }
+        catch (e) { if (isTerminalError(e)) throw e; failed++; }
+        await ratioCheckpoint();
+        done++;
+        const p = done / list.length * 100;
         $("#ratioBar span").style.width = `${p}%`;
         $("#ratioPct").textContent = `${Math.round(p)}%`;
-        $("#ratioStatus").textContent = `${done.toLocaleString()} / ${list.length.toLocaleString()} profiles · ${failed} failed · ${cached} cached`;
-        if (done % 5 === 0 || done === list.length) renderAll();
-      } catch (e) {
-        if (!(e instanceof StopError)) S.warnings.push(`Ratio scan: ${e.message}`);
-        break;
+        $("#ratioStatus").textContent = `${done.toLocaleString()} / ${list.length.toLocaleString()} profiles · ${failed} failed · ${cached} reused`;
+        if (done % 50 === 0) await new Promise(resolve => setTimeout(resolve, 0));
       }
+      await ratioCheckpoint();
+      toast(`Ratio analysis finished. ${done - failed} profiles checked, ${failed} unavailable.`, failed ? "warn" : "ok");
+    } catch (e) {
+      const reason = e instanceof StopError ? "Stopped" : e.message;
+      $("#ratioStatus").textContent = `${reason} · ${done} / ${list.length} profiles checked`;
+      if (!(e instanceof StopError)) S.warnings.push(reason);
+      toast($("#ratioStatus").textContent, "warn");
+    } finally {
+      flushCache();
+      S.ratioRunning = false; S.ratioPaused = false; S.ratioCancelled = false;
+      controls(); renderAll();
     }
-    S.ratioRunning = false; S.ratioPaused = false; S.ratioCancelled = false;
-    ratioControls(); renderAll();
-    toast(`Ratio analysis finished. ${rows("ratioHigher").length.toLocaleString()} followed accounts have Following > Followers.`, "ok", 6500);
   }
 
   function ratioControls() {
@@ -604,6 +700,8 @@
     $("#ratioPause").disabled = !S.ratioRunning;
     $("#ratioStop").disabled = !S.ratioRunning;
     $("#ratioScope").disabled = S.ratioRunning;
+    $("#clearCache").disabled = S.ratioRunning;
+    if (!S.ratioPaused) $("#ratioPause").textContent = "Pause";
   }
 
   function readSettings() {
@@ -612,13 +710,13 @@
     S.settings.comments = $("#scanComments").checked;
     S.settings.refreshCounts = $("#refreshCounts").checked;
     S.settings.lowPct = clamp(Number($("#lowPct").value || 10),0,100);
-    S.settings.lowPosts = Math.max(0, Number($("#lowPosts").value || 1));
+    S.settings.lowPosts = clamp(Math.floor(Number($("#lowPosts").value || 1)), 0, Number.MAX_SAFE_INTEGER);
   }
 
   async function run() {
-    if (S.running) return;
+    if (S.running || S.ratioRunning) return;
+    if (!$("#scanLikes").checked && !$("#scanComments").checked) return toast("Enable Likes, Comments, or both.", "warn");
     readSettings();
-    if (!S.settings.likes && !S.settings.comments) return toast("Enable Likes, Comments, or both.", "warn");
     reset(); S.running = true; controls();
     try {
       const id = cookie("ds_user_id");
@@ -635,15 +733,18 @@
       initStats(); computeCoverage(); computeMetrics(); renderSummary(); renderMetrics();
       phase("engagement",`Preparing ${S.posts.length} posts…`,0);
       for (let i=0;i<S.posts.length;i++) await scanPost(S.posts[i],i,S.posts.length);
+      await coreCheckpoint();
       phaseDone("engagement",`${S.posts.length} posts scanned`);
       phase("scoring","Calculating confidence and metrics…",30);
       computeCoverage(); computeMetrics();
-      phase("scoring","Rendering final audit…",75); renderAll();
+      phase("scoring","Rendering final audit…",75);
       phaseDone("scoring","Audit complete");
       S.running = false; controls(); $("#results").classList.remove("hidden"); $("#ratioCard").classList.remove("hidden"); renderAll();
       toast("Audit complete.","ok",5000);
     } catch (e) {
       S.running = false; controls();
+      $("#phase").textContent = e instanceof StopError ? "Audit stopped" : "Audit interrupted";
+      $("#phaseDetail").textContent = e instanceof StopError ? "Start a new audit when ready." : e.message;
       if (!(e instanceof StopError)) { S.warnings.push(e.message); renderWarnings(); toast(e.message,"err",8000); }
       else toast("Scan stopped.","warn");
     }
@@ -651,16 +752,26 @@
 
   function reset() {
     S.cancelled=false; S.paused=false; S.requests=0; S.followers=new Map(); S.following=new Map(); S.posts=[]; S.stats=new Map(); S.other=new Map(); S.warnings=[]; S.coverage=null; S.metrics=null;
+    S.enrichment.clear(); S.cache = null; S.me = null;
+    S.tab = "all"; S.page = S.postPage = 0; S.sortKey = "participation"; S.sortDir = "desc";
+    $("#search").value = ""; $("#mutualOnly").checked = false;
+    $("#ratioBar span").style.width = "0%"; $("#ratioPct").textContent = "0%";
+    $("#ratioStatus").textContent = "Choose a scope, then analyze.";
+    $("#coverageBody").replaceChildren(); $("#tbody").replaceChildren();
+    $("#coverageNote").textContent = "Waiting for scan data.";
+    $("#postPager").hidden = true;
+    renderMetrics(); renderWarnings();
     $$(".phase").forEach(x=>x.classList.remove("active","done"));
     $("#globalBar span").style.width="0%"; $("#globalPct").textContent="0%"; $("#phase").textContent="Phase 1/5 · Followers"; $("#phaseDetail").textContent="Ready";
     $("#results").classList.add("hidden"); $("#ratioCard").classList.add("hidden"); renderSummary(); renderRequestCount();
   }
 
   function controls() {
-    $("#start").disabled = S.running;
+    $("#start").disabled = S.running || S.ratioRunning;
+    $("#pause").textContent = S.paused ? "Resume" : "Pause";
     $("#pause").disabled = !S.running;
     $("#stop").disabled = !S.running;
-    $$('[data-lock]').forEach(x => x.disabled = S.running);
+    $$('[data-lock]').forEach(x => x.disabled = S.running || S.ratioRunning);
     ratioControls();
   }
 
@@ -675,10 +786,15 @@
   function renderSummary() {
     $("#followers").textContent=S.followers.size.toLocaleString(); $("#following").textContent=S.following.size.toLocaleString(); $("#posts").textContent=S.posts.length.toLocaleString();
     $("#mutuals").textContent=(S.followers.size&&S.following.size?[...S.followers.keys()].filter(id=>S.following.has(id)).length:0).toLocaleString();
-    const f=S.stats.size?allFollowerRows():[];
-    $("#inactive").textContent=f.filter(x=>x.statusKey==="inactiveHigh").length.toLocaleString();
-    $("#uncertain").textContent=f.filter(x=>x.statusKey==="uncertain").length.toLocaleString();
-    $("#coverage").textContent=Number.isFinite(S.coverage?.overall)?pct(S.coverage.overall):"—";
+    const counts = { inactiveHigh: 0, uncertain: 0 };
+    if (!S.running) for (const st of S.stats.values()) {
+      if (st.likes || st.comments) continue;
+      if (S.coverage?.level === "high") counts.inactiveHigh++;
+      else if (S.coverage?.level === "low") counts.uncertain++;
+    }
+    $("#inactive").textContent = S.running ? "—" : counts.inactiveHigh.toLocaleString();
+    $("#uncertain").textContent = S.running ? "—" : counts.uncertain.toLocaleString();
+    $("#coverage").textContent = pct(S.coverage?.overall);
   }
 
   function renderMetrics() {
@@ -688,20 +804,56 @@
     $("#avgLikes").textContent=Number.isFinite(m?.avgLikes)?Math.round(m.avgLikes).toLocaleString():"—";
     $("#avgComments").textContent=Number.isFinite(m?.avgComments)?m.avgComments.toFixed(1):"—";
     $("#outliers").textContent=m?`${m.outliers} removed`:"—";
-    $("#metricNote").textContent=m?`Recent ${m.recent} posts · ${m.usableRecent} usable ER values · transparent 1.5×IQR outlier filter`:"Waiting for post data.";
+    $("#metricNote").textContent=m?`${m.usableRecent} usable recent posts · transparent 1.5×IQR outlier filter`:"Waiting for post data.";
   }
 
   function renderTabs() {
-    const tabs=["inactiveHigh","inactiveLikely","uncertain","low","active","all","nonfollowers","fans","other","ratioHigher"];
-    tabs.forEach(t=>{ const b=$(`.tab[data-tab="${t}"]`); if(!b)return; b.classList.toggle("active",S.tab===t); b.querySelector("b").textContent=rows(t).length.toLocaleString(); });
+    const counts = { all:S.stats.size, other:S.other.size, fans:0, nonfollowers:0, ratioHigher:0 };
+    for (const st of S.stats.values()) {
+      const k = row(st).statusKey;
+      counts[k] = (counts[k] || 0) + 1;
+      if (!st.youFollow) counts.fans++;
+    }
+    for (const u of S.following.values()) {
+      if (!S.followers.has(u.id)) counts.nonfollowers++;
+      if (followingRow(u).moreFollowing) counts.ratioHigher++;
+    }
+    for (const b of $$(".tab")) {
+      const active = S.tab === b.dataset.tab;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", String(active));
+      b.querySelector("b").textContent = (counts[b.dataset.tab] || 0).toLocaleString();
+    }
+  }
+
+  function pageOf(list, key, selector) {
+    const pager = $(selector);
+    const last = Math.max(0, Math.ceil(list.length / PAGE_SIZE) - 1);
+    S[key] = clamp(S[key], 0, last);
+    const start = S[key] * PAGE_SIZE;
+    pager.hidden = last === 0;
+    pager.querySelector("span").textContent = `Page ${S[key] + 1} of ${last + 1}`;
+    pager.querySelector("[data-step='-1']").disabled = S[key] === 0;
+    pager.querySelector("[data-step='1']").disabled = S[key] === last;
+    return list.slice(start, start + PAGE_SIZE);
   }
 
   function renderTable() {
-    const body=$("#tbody"), out=filteredRows(); $("#resultCount").textContent=`${out.length.toLocaleString()} accounts`; body.innerHTML="";
+    const body = $("#tbody"), list = filteredRows();
+    $("#resultCount").textContent = `${list.length.toLocaleString()} accounts`;
+    $("#copy").disabled = $("#csv").disabled = !list.length;
+    const out = pageOf(list, "page", "#accountPager");
+    for (const th of $$("th[data-sort]")) {
+      const active = S.sortKey === th.dataset.sort;
+      th.setAttribute("aria-sort", active ? (S.sortDir === "asc" ? "ascending" : "descending") : "none");
+    }
+    body.replaceChildren();
+    if (!out.length) body.innerHTML = '<tr><td colspan="14">No matches. Try another group or clear your filters.</td></tr>';
+
     for(const r of out){
       const tr=document.createElement("tr");
       tr.innerHTML=`
-        <td class="person">${r.pic?`<img src="${esc(r.pic)}">`:`<i>${esc((r.username||"?")[0].toUpperCase())}</i>`}<div><a href="/${encodeURIComponent(r.username)}/" target="_blank">@${esc(r.username)}</a><small>${esc(r.fullName)}</small></div></td>
+        <td class="person">${r.pic?`<img alt="" loading="lazy" src="${esc(r.pic)}">`:`<i>${esc((r.username||"?")[0].toUpperCase())}</i>`}<div><a href="/${encodeURIComponent(r.username)}/" target="_blank" rel="noopener noreferrer">@${esc(r.username)}</a><small>${esc(r.fullName)}</small></div></td>
         <td>${r.mutual?"Mutual":r.followsYou?"Follower":"Not following"}</td>
         <td class="n">${r.likes}</td><td class="n">${r.comments}</td><td class="n">${r.engagedPosts}/${S.posts.length}</td><td class="n">${pct(r.participation)}</td>
         <td class="n">${r.score}</td><td>${r.last?new Date(r.last).toLocaleDateString():"—"}</td>
@@ -715,31 +867,47 @@
 
   function renderCoverage() {
     const c=S.coverage||computeCoverage(), body=$("#coverageBody"); body.innerHTML="";
-    c.diagnostics.forEach((d,i)=>{
+    pageOf(c.diagnostics, "postPage", "#postPager").forEach((d,i)=>{
       const p=d.post,l=p.coverage.likes,m=p.coverage.comments,tr=document.createElement("tr");
-      tr.innerHTML=`<td>${i+1}</td><td>${p.code?`<a target="_blank" href="/p/${encodeURIComponent(p.code)}/">${esc(p.code)}</a>`:esc(p.pk)}</td><td>${p.date?new Date(p.date).toLocaleDateString():"—"}</td><td class="n">${Number.isFinite(p.likeCount)?p.likeCount.toLocaleString():"—"}</td><td class="n">${l?.returned??"—"}</td><td class="n">${pct(l?.pct)}</td><td class="n">${Number.isFinite(p.commentCount)?p.commentCount.toLocaleString():"—"}</td><td class="n">${m?.returned??"—"}</td><td class="n">${pct(m?.pct)}</td><td class="n">${pct(d.combined)}</td>`;
+      tr.innerHTML=`<td>${S.postPage * PAGE_SIZE + i + 1}</td><td>${p.code?`<a target="_blank" rel="noopener noreferrer" href="/p/${encodeURIComponent(p.code)}/">${esc(p.code)}</a>`:esc(p.pk)}</td><td>${p.date?new Date(p.date).toLocaleDateString():"—"}</td><td class="n">${Number.isFinite(p.likeCount)?p.likeCount.toLocaleString():"—"}</td><td class="n">${l?.returned??"—"}</td><td class="n">${pct(l?.pct)}</td><td class="n">${Number.isFinite(p.commentCount)?p.commentCount.toLocaleString():"—"}</td><td class="n">${m?.returned??"—"}</td><td class="n">${pct(m?.pct)}</td><td class="n">${pct(d.combined)}</td>`;
       body.appendChild(tr);
     });
-    $("#coverageNote").textContent=`Overall identity coverage: ${pct(c.overall)} · ${c.high}/${c.evaluable} evaluable posts at ≥90% coverage · confidence ${c.level.toUpperCase()}`;
+    $("#coverageNote").textContent=`Known totals covered ${pct(c.overall)} · ${c.high}/${S.posts.length} posts at ≥90% · ${c.unknownPosts} unknown · ${c.level} confidence`;
   }
 
   function renderWarnings() {
     const box=$("#warnings"), list=$("#warningList"), w=[...S.warnings];
+    if (S.coverage?.unknownPosts) w.push(`${S.coverage.unknownPosts} posts have unknown coverage. Their missing totals are excluded from the percentage and lower confidence.`);
+    if (S.coverage && (!S.settings.likes || !S.settings.comments)) w.push("One interaction type was skipped. Unobserved accounts remain uncertain.");
     if(S.coverage?.incomplete) w.push(`${S.coverage.incomplete} post(s) have incomplete identity coverage. Missing identities are not treated as proof of inactivity.`);
     if(S.coverage?.level==="low") w.push("Identity coverage confidence is LOW. Treat the Uncertain tab as unknown rather than inactive.");
     box.classList.toggle("hidden",!w.length); list.innerHTML=w.map(x=>`<li>${esc(x)}</li>`).join("");
   }
 
   function renderRatioStats() {
-    const enriched=[...S.following.values()].map(u=>profile(u)).filter(x=>x.profileAvailable);
+    const enriched=[...S.following.values()].map(followingRow).filter(x=>x.profileAvailable);
     $("#ratioAnalyzed").textContent=enriched.length.toLocaleString(); $("#ratioHigher").textContent=enriched.filter(x=>x.moreFollowing).length.toLocaleString();
     const scope=$("#ratioScope")?.value||"current", list=S.following.size?ratioCandidates(scope):[];
     $("#ratioEstimate").textContent=S.following.size?`${list.length.toLocaleString()} followed accounts in scope. Cached counts are reused for 7 days.`:"Run the core audit first.";
   }
 
-  function renderAll(){ computeCoverage(); renderSummary(); renderMetrics(); renderTabs(); renderTable(); renderCoverage(); renderWarnings(); renderRatioStats(); }
+  function renderAll() {
+    computeCoverage();
+    renderSummary();
+    renderMetrics();
+    renderTabs();
+    renderTable();
+    renderCoverage();
+    renderWarnings();
+    renderRatioStats();
+  }
 
-  function csvEscape(v){ const s=String(v??""); return /[",\n\r]/.test(s)?`"${s.replace(/"/g,'""')}"`:s; }
+  function csvEscape(v) {
+    let s = String(v ?? "");
+    if (typeof v === "string" && /^\s*[=+@-]/.test(s)) s = "'" + s;
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+
   function download(name,text,type){ const b=new Blob([text],{type}),u=URL.createObjectURL(b),a=document.createElement("a");a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000); }
 
   function exportCSV(){
@@ -749,34 +917,233 @@
   }
 
   function exportJSON(){
+    const { postLimit, likes, comments, refreshCounts, lowPct, lowPosts } = S.settings;
     const payload={
-      meta:{tool:"Instagram Engagement Auditor",version:VERSION,creator:"@jaetxylor",exportedAt:new Date().toISOString(),requests:S.requests,methodology:{engagementRate:"Profile engagement-rate estimate: per-post (likes+comments)/followers*100; up to 12 recent posts; transparent 1.5xIQR outlier filter; median of remaining values.",inactivity:"Zero observed interactions are classified according to identity-response coverage confidence.",profileRatio:"Optional enrichment compares profile following with profile followers for accounts you follow."}},
+      meta:{tool:"Instagram Engagement Auditor",version:VERSION,accountId:S.me.id,settings:{postLimit,likes,comments,refreshCounts,lowPct,lowPosts},creator:"@jaetxylor",exportedAt:new Date().toISOString(),requests:S.requests,methodology:{engagementRate:"Profile engagement-rate estimate: per-post (likes+comments)/followers*100; up to 12 recent usable posts; transparent 1.5xIQR outlier filter; median of remaining values.",inactivity:"Zero observed interactions are classified according to identity-response coverage confidence.",profileRatio:"Optional enrichment compares profile following with profile followers for accounts you follow."}},
       profileMetrics:S.metrics,coverage:S.coverage,relationships:{followers:S.followers.size,following:S.following.size,mutuals:[...S.followers.keys()].filter(id=>S.following.has(id)).length},posts:S.posts,followers:allFollowerRows(),followingHigherThanFollowers:rows("ratioHigher"),currentView:filteredRows(),warnings:S.warnings
     };
-    download("instagram-engagement-audit-v3.json",JSON.stringify(payload,null,2),"application/json;charset=utf-8");
+    const stamp = payload.meta.exportedAt.slice(0,19).replace(/:/g, "-");
+    download(`instagram-engagement-audit-v3-${stamp}Z.json`,JSON.stringify(payload),"application/json;charset=utf-8");
   }
 
-  async function copyNames(){ await navigator.clipboard.writeText(filteredRows().map(x=>x.username).join("\n")); toast("Usernames copied.","ok"); }
+  async function copyNames() {
+    try {
+      await navigator.clipboard.writeText(filteredRows().map(x => x.username).join("\n"));
+      toast("Usernames copied.", "ok");
+    } catch { toast("Clipboard unavailable. Use Export CSV to save your results.", "warn"); }
+  }
 
   function toast(msg,type="info",duration=3500){ const d=document.createElement("div");d.className=`toast ${type}`;d.textContent=msg;$("#toasts").appendChild(d);setTimeout(()=>d.remove(),duration); }
   function $(q){ return S.shadow?.querySelector(q)||null; }
   function $$(q){ return [...(S.shadow?.querySelectorAll(q)||[])]; }
 
   function build(){
+    const pager = id => `<div class="pager" id="${id}" hidden><button class="btn" data-step="-1">Previous</button><span aria-live="polite"></span><button class="btn" data-step="1">Next</button></div>`;
     S.host=document.createElement("div");S.host.style.cssText="position:fixed;inset:0;z-index:2147483647";document.documentElement.appendChild(S.host);S.shadow=S.host.attachShadow({mode:"open"});
     S.shadow.innerHTML=`<style>
-      *{box-sizing:border-box}button,input,select{font:inherit}button{cursor:pointer}.app{position:fixed;inset:0;overflow:auto;background:#0b0d11;color:#f5f7fb;font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}.shell{max-width:1550px;margin:auto;padding:18px}.top{position:sticky;top:0;z-index:20;margin:-18px -18px 18px;padding:12px 18px;display:flex;justify-content:space-between;align-items:center;background:#0b0d11e8;border-bottom:1px solid #ffffff18;backdrop-filter:blur(14px)}h1,h2{margin:0}.sub,small{color:#8d96a4}.credit a,a{color:#d4b5ff}.grid{display:grid;grid-template-columns:320px 1fr;gap:16px}.card{background:#14171dcc;border:1px solid #ffffff16;border-radius:14px;overflow:hidden}.pad{padding:15px}.side{position:sticky;top:74px}.field{display:grid;gap:5px;margin:11px 0}.field label{font-size:12px;font-weight:700}.row{display:flex;gap:10px;align-items:center}.check{display:flex;align-items:center;gap:6px}input,select{background:#0e1116;color:#fff;border:1px solid #ffffff1c;border-radius:8px;padding:8px}input[type=checkbox]{accent-color:#d946ef}.btn{background:#1a1e26;color:#fff;border:1px solid #ffffff20;border-radius:9px;padding:8px 11px;font-weight:700}.btn.primary{background:linear-gradient(135deg,#833ab4,#fd1d1d,#fcb045);border:0}.btn:disabled{opacity:.4;cursor:not-allowed}.actions{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:12px}.actions .primary{grid-column:1/-1}.main{display:grid;gap:16px}.hero,.analytics,.ratio{padding:16px}.stats,.metrics{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin-top:14px}.stats div,.metrics div{padding:10px;background:#0e1116;border:1px solid #ffffff12;border-radius:10px}.stats span,.metrics span{display:block;color:#808997;font-size:10px;text-transform:uppercase}.stats strong,.metrics strong{font-size:20px}.phases{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:14px}.phase{padding:8px;border:1px solid #ffffff12;border-radius:8px;color:#77808e}.phase.active{color:#fff;border-color:#d946ef66}.phase.done{color:#91e3a8;border-color:#43d27544}.bar{height:8px;background:#080a0e;border-radius:99px;overflow:hidden;margin-top:10px}.bar span{display:block;height:100%;width:0;background:linear-gradient(90deg,#833ab4,#fd1d1d,#fcb045);transition:.2s}.status{display:flex;justify-content:space-between;color:#8d96a4;font-size:12px;margin-top:7px}.method,.note{margin-top:10px;padding:9px;background:#0e1116;border:1px solid #ffffff12;border-radius:8px;color:#8d96a4;font-size:11px}.tabs,.toolbar{display:flex;gap:6px;flex-wrap:wrap;padding:11px;border-bottom:1px solid #ffffff12}.tab{border:1px solid #ffffff16;background:#0e1116;color:#a8b0bb;border-radius:999px;padding:6px 9px;font-size:11px}.tab.active{color:#fff;background:#d946ef18;border-color:#d946ef66}.toolbar input[type=text]{flex:1;min-width:220px}.table{overflow:auto;max-height:62vh}table{width:100%;min-width:1350px;border-collapse:collapse}th,td{padding:9px 10px;border-bottom:1px solid #ffffff10;white-space:nowrap}th{position:sticky;top:0;background:#11151b;color:#8992a0;font-size:10px;text-transform:uppercase;cursor:pointer}.n{text-align:right}.person{display:flex;align-items:center;gap:8px}.person img,.person i{width:32px;height:32px;border-radius:50%;object-fit:cover;background:#252a34;display:grid;place-items:center}.person div{display:grid}.person a{color:#fff;font-weight:700;text-decoration:none}.warnings{padding:12px;background:#facc1510;color:#dccb7a}.hidden{display:none!important}.ratioGrid{display:grid;grid-template-columns:1fr auto auto auto;gap:8px;align-items:end}.toast{padding:10px 12px;border:1px solid #ffffff22;border-radius:9px;background:#1a1e26}.toast.ok{border-color:#43d27555}.toast.warn{border-color:#facc1555}.toast.err{border-color:#ff565655}#toasts{position:fixed;right:16px;bottom:16px;display:grid;gap:7px;z-index:50;width:min(400px,calc(100vw - 32px))}@media(max-width:1050px){.grid{grid-template-columns:1fr}.side{position:static}.stats,.metrics{grid-template-columns:repeat(3,1fr)}}@media(max-width:650px){.stats,.metrics{grid-template-columns:repeat(2,1fr)}.phases{grid-template-columns:1fr}.ratioGrid{grid-template-columns:1fr}.top .sub{display:none}}
-    </style><main class="app"><div class="shell"><header class="top"><div><h1>Instagram Engagement Auditor V3</h1><div class="sub credit">Read-only audit · Created by <a href="/jaetxylor/" target="_blank">@jaetxylor</a></div></div><div><span class="sub">Requests: <b id="requests">0</b></span> <button class="btn" id="close">Close</button></div></header><div class="grid"><aside class="card pad side"><h2>Scan settings</h2><div class="field"><label>Posts to scan</label><select id="postLimit" data-lock><option value="0">All returned posts</option><option value="12">Latest 12</option><option value="24">Latest 24</option><option value="50">Latest 50</option><option value="100">Latest 100</option></select></div><div class="row"><label class="check"><input id="scanLikes" type="checkbox" checked data-lock> Likes</label><label class="check"><input id="scanComments" type="checkbox" checked data-lock> Comments</label></div><div class="field"><label class="check"><input id="refreshCounts" type="checkbox" checked data-lock> Refresh post totals</label><small>Improves coverage measurement; adds one read per post.</small></div><div class="field"><label>Low participation below (%)</label><input id="lowPct" type="number" value="10" min="0" max="100" data-lock></div><div class="field"><label>OR engaged posts ≤</label><input id="lowPosts" type="number" value="1" min="0" data-lock></div><div class="actions"><button class="btn primary" id="start">Start read-only audit</button><button class="btn" id="pause" disabled>Pause</button><button class="btn" id="stop" disabled>Stop</button></div><div class="note">The tool reads data available to your logged-in browser session. It does not perform follow/unfollow or other account mutations.</div></aside><section class="main"><div class="card hero"><h2>Engagement audit</h2><div class="stats"><div><span>Followers</span><strong id="followers">0</strong></div><div><span>Following</span><strong id="following">0</strong></div><div><span>Mutuals</span><strong id="mutuals">0</strong></div><div><span>Posts</span><strong id="posts">0</strong></div><div><span>High-conf inactive</span><strong id="inactive">0</strong></div><div><span>Uncertain</span><strong id="uncertain">0</strong></div><div><span>Identity coverage</span><strong id="coverage">—</strong></div></div><div class="phases">${PHASES.map(p=>`<div class="phase" data-phase="${p[0]}"><b>${p[1]}</b></div>`).join("")}</div><div class="bar" id="globalBar"><span></span></div><div class="status"><b id="phase">Phase 1/5 · Followers</b><span id="globalPct">0%</span></div><div class="sub" id="phaseDetail">Ready</div></div><div class="card analytics"><h2>Profile engagement rate</h2><div class="metrics"><div><span>Profile engagement rate</span><strong id="profileER">—</strong></div><div><span>All scanned avg ER</span><strong id="allER">—</strong></div><div><span>Avg likes · recent 12</span><strong id="avgLikes">—</strong></div><div><span>Avg comments · recent 12</span><strong id="avgComments">—</strong></div><div><span>Outliers</span><strong id="outliers">—</strong></div></div><div class="method">ER per post = (likes + comments) ÷ followers × 100. Uses up to 12 recent usable posts, transparent 1.5×IQR outlier removal, then reports the median.<div id="metricNote"></div></div></div><div class="card ratio hidden" id="ratioCard"><h2>Follow-ratio analysis</h2><div class="ratioGrid"><div class="field"><label>Scope</label><select id="ratioScope"><option value="current">Current results/filter</option><option value="inactiveHigh">High-confidence inactive</option><option value="inactiveLikely">Likely inactive</option><option value="uncertain">Uncertain</option><option value="low">Low observed engagement</option><option value="nonfollowers">Not following back</option><option value="allFollowing">All accounts you follow</option></select></div><button class="btn" id="ratioRun">Analyze ratios</button><button class="btn" id="ratioPause" disabled>Pause</button><button class="btn" id="ratioStop" disabled>Stop</button></div><div class="metrics"><div><span>Profiles analyzed</span><strong id="ratioAnalyzed">0</strong></div><div><span>Following &gt; Followers</span><strong id="ratioHigher">0</strong></div></div><div class="bar" id="ratioBar"><span></span></div><div class="status"><span id="ratioStatus">Choose a scope, then analyze.</span><span id="ratioPct">0%</span></div><div class="note" id="ratioEstimate">Run the core audit first.</div><button class="btn" id="clearCache">Clear 7-day ratio cache</button></div><div class="card hidden" id="results"><div class="tabs">${[["inactiveHigh","High-conf inactive"],["inactiveLikely","Likely inactive"],["uncertain","Uncertain"],["low","Low observed"],["active","Active"],["all","All followers"],["nonfollowers","Not following back"],["fans","You don't follow"],["other","Other engagers"],["ratioHigher","Following > Followers"]].map(([k,l])=>`<button class="tab" data-tab="${k}">${l} <b>0</b></button>`).join("")}</div><div class="toolbar"><input id="search" type="text" placeholder="Search username or name"><label class="check"><input id="mutualOnly" type="checkbox"> Mutuals only</label><span id="resultCount" class="sub">0 accounts</span><button class="btn" id="copy">Copy usernames</button><button class="btn" id="csv">Export CSV</button><button class="btn" id="json">Export JSON</button></div><div class="table"><table><thead><tr><th data-sort="username">Account</th><th data-sort="mutual">Relationship</th><th data-sort="likes">Likes</th><th data-sort="comments">Comments</th><th data-sort="engagedPosts">Posts engaged</th><th data-sort="participation">Participation</th><th data-sort="score">Score</th><th data-sort="last">Last observed</th><th data-sort="profileFollowers">Profile followers</th><th data-sort="profileFollowing">Profile following</th><th data-sort="followingToFollowers">Following/followers</th><th data-sort="deltaFollowing">Δ following</th><th data-sort="confidence">Confidence</th><th data-sort="status">Classification</th></tr></thead><tbody id="tbody"></tbody></table></div><div class="warnings hidden" id="warnings"><b>Coverage & endpoint warnings</b><ul id="warningList"></ul></div></div><div class="card"><div class="toolbar"><div><b>Per-post identity coverage</b><div class="sub" id="coverageNote">Waiting for scan data.</div></div></div><div class="table"><table><thead><tr><th>#</th><th>Post</th><th>Date</th><th>Displayed likes</th><th>Returned likers</th><th>Like coverage</th><th>Displayed comments</th><th>Returned comments</th><th>Comment coverage</th><th>Combined</th></tr></thead><tbody id="coverageBody"></tbody></table></div></div></section></div></div><div id="toasts"></div></main>`;
+      *{box-sizing:border-box}
+      button,input,select{font:inherit}
+      button{cursor:pointer}
+      .app{position:fixed;inset:0;overflow:auto;background:#0b0d11;color:#f5f7fb;font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+      .shell{max-width:1550px;margin:auto;padding:18px}
+      .top{position:sticky;top:0;z-index:20;margin:-18px -18px 18px;padding:12px 18px;display:flex;justify-content:space-between;align-items:center;background:#0b0d11e8;border-bottom:1px solid #ffffff18;backdrop-filter:blur(14px)}
+      h1,h2{margin:0}
+      .sub,small{color:#8d96a4}
+      .credit a,a{color:#d4b5ff}
+      .grid{display:grid;grid-template-columns:284px minmax(0,1fr);gap:16px}
+      .card{background:#14171dcc;border:1px solid #ffffff16;border-radius:14px;overflow:hidden}
+      .pad{padding:15px}
+      .side{position:sticky;top:84px;align-self:start;max-height:calc(100dvh - 100px);overflow:auto}
+      .field{display:grid;gap:5px;margin:11px 0}
+      .field label{font-size:12px;font-weight:700}
+      .row{display:flex;gap:10px;align-items:center}
+      .check{display:flex;align-items:center;gap:6px}
+      input,select{background:#0e1116;color:#fff;border:1px solid #ffffff1c;border-radius:8px;padding:8px}
+      input[type=checkbox]{accent-color:#d946ef}
+      .btn{background:#1a1e26;color:#fff;border:1px solid #ffffff20;border-radius:9px;padding:8px 11px;font-weight:700}
+      .btn.primary{background:linear-gradient(135deg,#833ab4,#fd1d1d,#fcb045);border:0}
+      .btn:disabled{opacity:.4;cursor:not-allowed}
+      .actions{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:12px}
+      .actions .primary{grid-column:1/-1}
+      .main{display:grid;min-width:0;grid-template-columns:minmax(0,1fr);gap:16px}
+      .hero,.analytics,.ratio{padding:16px}
+      .stats,.metrics{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin-top:14px}
+      .stats div,.metrics div{padding:10px;background:#0e1116;border:1px solid #ffffff12;border-radius:10px}
+      .stats span,.metrics span{display:block;color:#808997;font-size:10px;text-transform:uppercase}
+      .stats strong,.metrics strong{font-size:20px}
+      .phases{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:14px}
+      .phase{padding:8px;border:1px solid #ffffff12;border-radius:8px;color:#77808e}
+      .phase.active{color:#fff;border-color:#d946ef66}
+      .phase.done{color:#91e3a8;border-color:#43d27544}
+      .bar{height:8px;background:#080a0e;border-radius:99px;overflow:hidden;margin-top:10px}
+      .bar span{display:block;height:100%;width:0;background:linear-gradient(90deg,#833ab4,#fd1d1d,#fcb045);transition:.2s}
+      .status{display:flex;justify-content:space-between;color:#8d96a4;font-size:12px;margin-top:7px}
+      .method,.note{margin-top:10px;padding:9px;background:#0e1116;border:1px solid #ffffff12;border-radius:8px;color:#8d96a4;font-size:11px}
+      .tabs,.toolbar{display:flex;gap:6px;flex-wrap:wrap;padding:11px;border-bottom:1px solid #ffffff12}
+      .tab{border:1px solid #ffffff16;background:#0e1116;color:#a8b0bb;border-radius:999px;padding:6px 9px;font-size:11px}
+      .tab.active{color:#fff;background:#d946ef18;border-color:#d946ef66}
+      .toolbar input[type=text]{flex:1;min-width:220px}
+      .table{overflow:auto;max-height:62vh}
+      table{width:100%;min-width:1350px;border-collapse:collapse}
+      th,td{padding:9px 10px;border-bottom:1px solid #ffffff10;white-space:nowrap}
+      th{position:sticky;top:0;background:#11151b;color:#8992a0;font-size:10px;text-transform:uppercase;cursor:pointer}
+      .n{text-align:right}
+      th[data-sort=username],.person{min-width:215px}
+      .person{display:flex;align-items:center;gap:8px}
+      .person img,.person i{flex:none;width:32px;height:32px;border-radius:50%;object-fit:cover;background:#252a34;display:grid;place-items:center}
+      .person div{display:grid}
+      .person a{color:#fff;font-weight:700;text-decoration:none}
+      .warnings{padding:12px;background:#facc1510;color:#dccb7a}
+      .hidden{display:none!important}
+      .ratioGrid{display:grid;grid-template-columns:1fr auto auto auto;gap:8px;align-items:end}
+      .toast{padding:10px 12px;border:1px solid #ffffff22;border-radius:9px;background:#1a1e26}
+      .toast.ok{border-color:#43d27555}
+      .toast.warn{border-color:#facc1555}
+      .toast.err{border-color:#ff565655}
+      #toasts{pointer-events:none;position:fixed;right:16px;bottom:16px;display:grid;gap:7px;z-index:50;width:min(400px,calc(100vw - 32px))}
+      @media(max-width:1050px){.grid{grid-template-columns:1fr}
+      .side{position:static;max-height:none}
+      .stats,.metrics{grid-template-columns:repeat(3,1fr)}
+      }
+      @media(max-width:650px){.stats,.metrics{grid-template-columns:repeat(2,1fr)}
+      .phases{display:flex;flex-wrap:wrap}
+      .ratioGrid{grid-template-columns:1fr}
+      .top .sub{display:none}
+      }
+      .metrics{grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr))}
+      .stats{grid-template-columns:repeat(auto-fit,minmax(min(115px,100%),1fr))}
+      .row,.top,.status{flex-wrap:wrap;gap:8px}.top h1{font-size:clamp(17px,3vw,23px)}
+      .btn.primary,.bar span{background:linear-gradient(105deg,#7440dc,#bc267a)}
+      .stats span,.metrics span,.phase,.sub,small,.note,.method,th,.status{color:#acb4c4}
+      .method,.note,.tab{font-size:12px}.btn,.tab{min-height:38px}
+      .pager:not([hidden]){display:flex;align-items:center;justify-content:center;gap:10px;padding:10px}
+      .table{overscroll-behavior:contain}.table th:not([data-sort]){cursor:default}
+      th[aria-sort=descending]::after{content:" ↓"}th[aria-sort=ascending]::after{content:" ↑"}
+      .person{position:sticky;left:0;background:#14171d}.person div{max-width:160px}
+      .person a,.person small{overflow:hidden;text-overflow:ellipsis}
+      th{z-index:2}th[data-sort=username]{left:0;z-index:3}
+      .warnings{overflow-wrap:anywhere;max-height:14em;overflow:auto}
+      .field,.row,.toolbar,.ratioGrid{min-width:0}input,select{max-width:100%;min-width:0}
+      .toolbar input[type=text]{min-width:min(100%,200px)}
+      @media(max-width:650px){
+        .shell{padding:10px}.top{margin:-10px -10px 10px;padding:10px;flex-wrap:nowrap}
+        .phase{font-size:11px}.btn,input,select,.tab{min-height:42px}input,select{font-size:16px}
+        input[type=checkbox]{min-height:0}th[data-sort=username],.person{min-width:130px}.person div{max-width:110px}.person img,.person i{display:none}
+        .hero,.analytics,.ratio,.pad{padding:12px}.status{overflow-wrap:anywhere}
+      }
+    </style><main class="app"><div class="shell">
+      <header class="top"><div><h1>Instagram Engagement Auditor V3</h1><div class="sub credit">Read-only audit · Created by <a href="/jaetxylor/" target="_blank" rel="noopener noreferrer">@jaetxylor</a></div></div><div><span class="sub">Requests: <b id="requests">0</b></span>
+      <button class="btn" id="close">Close</button></div></header>
+      <div class="grid">
+      <aside class="card pad side">
+      <h2>Scan settings</h2>
+      <div class="field"><label for="postLimit">Posts to scan</label><select id="postLimit" data-lock><option value="0">All returned posts</option><option value="12" selected>Latest 12</option><option value="24">Latest 24</option><option value="50">Latest 50</option><option value="100">Latest 100</option></select></div><div class="row"><label class="check"><input id="scanLikes" type="checkbox" checked data-lock> Likes</label><label class="check"><input id="scanComments" type="checkbox" checked data-lock> Comments</label></div>
+      <div class="field"><label class="check"><input id="refreshCounts" type="checkbox" checked data-lock> Refresh post totals</label><small>Checks displayed counts with one extra read per post.</small></div>
+      <div class="field"><label for="lowPct">Low participation below (%)</label><input id="lowPct" type="number" value="10" min="0" max="100" data-lock></div>
+      <div class="field"><label for="lowPosts">OR engaged posts ≤</label><input id="lowPosts" type="number" value="1" min="0" data-lock></div>
+      <div class="actions"><button class="btn primary" id="start">Start read-only audit</button>
+      <button class="btn" id="pause" disabled>Pause</button>
+      <button class="btn" id="stop" disabled>Stop</button></div>
+      <div class="note">The tool reads data available to your logged-in browser session. It does not perform follow/unfollow or other account mutations.</div></aside>
+      <section class="main">
+      <div class="card hero">
+      <h2>Engagement audit</h2>
+      <div class="stats"><div><span>Followers</span><strong id="followers">0</strong></div><div><span>Following</span><strong id="following">0</strong></div><div><span>Mutuals</span><strong id="mutuals">0</strong></div><div><span>Posts</span><strong id="posts">0</strong></div><div><span>High-conf inactive</span><strong id="inactive">0</strong></div><div><span>Uncertain</span><strong id="uncertain">0</strong></div><div><span>Coverage · known</span><strong id="coverage">—</strong></div></div>
+      <div class="phases">${PHASES.map(p=>`<div class="phase" data-phase="${p[0]}"><b>${p[1]}</b></div>`).join("")}</div>
+      <div class="bar" id="globalBar"><span></span></div>
+      <div class="status"><b id="phase">Phase 1/5 · Followers</b><span id="globalPct">0%</span></div><div class="sub" role="status" id="phaseDetail">Ready</div></div>
+      <div class="card analytics">
+      <h2>Profile engagement rate</h2>
+      <div class="metrics"><div><span>Profile engagement rate</span><strong id="profileER">—</strong></div><div><span>All scanned avg ER</span><strong id="allER">—</strong></div><div><span>Avg likes · recent 12</span><strong id="avgLikes">—</strong></div><div><span>Avg comments · recent 12</span><strong id="avgComments">—</strong></div><div><span>Outliers</span><strong id="outliers">—</strong></div></div>
+      <div class="method">ER per post = (likes + comments) ÷ followers × 100. Uses up to 12 recent usable posts. Reports the median after 1.5×IQR outlier removal.<div id="metricNote"></div></div></div>
+      <div class="card ratio hidden" id="ratioCard">
+      <h2>Follow-ratio analysis</h2>
+      <div class="ratioGrid">
+      <div class="field"><label for="ratioScope">Scope</label><select id="ratioScope"><option value="current">Current results/filter</option><option value="inactiveHigh">High-confidence inactive</option><option value="inactiveLikely">Likely inactive</option><option value="uncertain">Uncertain</option><option value="low">Low observed engagement</option><option value="nonfollowers">Not following back</option><option value="allFollowing">All accounts you follow</option></select></div>
+      <button class="btn" id="ratioRun">Analyze ratios</button>
+      <button class="btn" id="ratioPause" disabled>Pause</button>
+      <button class="btn" id="ratioStop" disabled>Stop</button></div>
+      <div class="metrics"><div><span>Profiles analyzed</span><strong id="ratioAnalyzed">0</strong></div><div><span>Following &gt; Followers</span><strong id="ratioHigher">0</strong></div></div>
+      <div class="bar" id="ratioBar"><span></span></div>
+      <div class="status"><span id="ratioStatus">Choose a scope, then analyze.</span><span id="ratioPct">0%</span></div>
+      <div class="note" id="ratioEstimate">Run the core audit first.</div>
+      <button class="btn" id="clearCache">Clear 7-day ratio cache</button></div>
+      <div class="card hidden" id="results"><div class="warnings hidden" id="warnings"><b>Audit notes</b><ul id="warningList"></ul></div>
+      <div class="tabs">${[["all","All followers"],["inactiveHigh","High-conf inactive"],["inactiveLikely","Likely inactive"],["uncertain","Uncertain"],["low","Low observed"],["active","Active"],["nonfollowers","Not following back"],["fans","You don't follow"],["other","Other engagers"],["ratioHigher","Following > Followers"]].map(([k,l])=>`<button class="tab" data-tab="${k}">${l} <b>0</b></button>`).join("")}</div>
+      <div class="toolbar"><input id="search" type="text" aria-label="Search accounts" placeholder="Search username or name"><label class="check"><input id="mutualOnly" type="checkbox"> Mutuals only</label><span id="resultCount" class="sub">0 accounts</span>
+      <button class="btn" id="copy">Copy usernames</button>
+      <button class="btn" id="csv">Export CSV</button>
+      <button class="btn" id="json">Export JSON</button></div>
+      <div class="table">
+      <table><thead><tr><th data-sort="username">Account</th><th data-sort="mutual">Relationship</th><th data-sort="likes">Likes</th><th data-sort="comments">Comments</th><th data-sort="engagedPosts">Posts engaged</th><th data-sort="participation">Participation</th><th data-sort="score">Score</th><th data-sort="last">Last observed</th><th data-sort="profileFollowers">Profile followers</th><th data-sort="profileFollowing">Profile following</th><th data-sort="followingToFollowers">Following/followers</th><th data-sort="deltaFollowing">Δ following</th><th data-sort="confidence">Confidence</th><th data-sort="status">Classification</th></tr></thead>
+      <tbody id="tbody"></tbody></table></div>${pager("accountPager")}</div>
+      <div class="card">
+      <div class="toolbar"><div><b>Per-post identity coverage</b><div class="sub" id="coverageNote">Waiting for scan data.</div></div></div>
+      <div class="table">
+      <table><thead><tr><th>#</th><th>Post</th><th>Date</th><th>Displayed likes</th><th>Returned likers</th><th>Like coverage</th><th>Displayed comments</th><th>Returned comments</th><th>Comment coverage</th><th>Combined</th></tr></thead>
+      <tbody id="coverageBody"></tbody></table></div>${pager("postPager")}</div></section></div></div><div id="toasts" role="status"></div></main>`;
 
-    $("#start").onclick=run; $("#pause").onclick=()=>{S.paused=!S.paused;$("#pause").textContent=S.paused?"Resume":"Pause"}; $("#stop").onclick=()=>{S.cancelled=true;S.paused=false}; $("#close").onclick=destroy;
-    $("#search").oninput=renderTable; $("#mutualOnly").onchange=renderTable; $("#copy").onclick=copyNames; $("#csv").onclick=exportCSV; $("#json").onclick=exportJSON;
-    $("#ratioRun").onclick=runRatio; $("#ratioPause").onclick=()=>{S.ratioPaused=!S.ratioPaused;$("#ratioPause").textContent=S.ratioPaused?"Resume":"Pause"}; $("#ratioStop").onclick=()=>{S.ratioCancelled=true;S.ratioPaused=false}; $("#ratioScope").onchange=renderRatioStats; $("#clearCache").onclick=()=>{localStorage.removeItem(CACHE_KEY);S.enrichment.clear();renderAll();toast("Ratio cache cleared.")};
-    $$(".tab").forEach(b=>b.onclick=()=>{S.tab=b.dataset.tab;renderTabs();renderTable()});
-    $$("th[data-sort]").forEach(th=>th.onclick=()=>{const k=th.dataset.sort;if(S.sortKey===k)S.sortDir=S.sortDir==="asc"?"desc":"asc";else{S.sortKey=k;S.sortDir=["username","last","confidence","status"].includes(k)?"asc":"desc"}renderTable()});
-    $("#lowPct").onchange=()=>{S.settings.lowPct=clamp(Number($("#lowPct").value||10),0,100);renderAll()}; $("#lowPosts").onchange=()=>{S.settings.lowPosts=Math.max(0,Number($("#lowPosts").value||1));renderAll()};
+    $("#start").onclick = run;
+    $("#pause").onclick = () => { S.paused = !S.paused; controls(); };
+    $("#stop").onclick = () => { S.cancelled = true; S.paused = false; S.controller?.abort(); };
+    $("#close").onclick = destroy;
+    function updateView() {
+      S.page = 0;
+      $("#tbody").closest(".table").scrollTop = 0;
+      renderTable();
+      renderRatioStats();
+    }
+    $("#search").oninput = $("#mutualOnly").onchange = updateView;
+    $("#copy").onclick = copyNames;
+    $("#csv").onclick = exportCSV;
+    $("#json").onclick = exportJSON;
+    $("#ratioRun").onclick = runRatio;
+    $("#ratioPause").onclick = () => {
+      S.ratioPaused = !S.ratioPaused;
+      $("#ratioPause").textContent = S.ratioPaused ? "Resume" : "Pause";
+    };
+    $("#ratioStop").onclick = () => { S.ratioCancelled = true; S.ratioPaused = false; S.controller?.abort(); };
+    $("#ratioScope").onchange = renderRatioStats;
+    $("#clearCache").onclick = () => {
+      S.enrichment.clear(); S.cache = Object.create(null);
+      try { localStorage.removeItem(CACHE_KEY); toast("Ratio cache cleared."); }
+      catch { toast("Cleared this session. Browser storage is unavailable.", "warn"); }
+      renderAll();
+    };
+    for (const b of $$(".tab")) b.onclick = () => { S.tab = b.dataset.tab; renderTabs(); updateView(); };
+    for (const th of $$("th[data-sort]")) {
+      th.tabIndex = 0;
+      th.onkeydown = e => {
+        if (e.key === " " || e.key === "Enter") { e.preventDefault(); th.click(); }
+      };
+      th.onclick = () => {
+        const k = th.dataset.sort;
+        if (S.sortKey === k) S.sortDir = S.sortDir === "asc" ? "desc" : "asc";
+        else { S.sortKey = k; S.sortDir = ["username", "confidence", "status"].includes(k) ? "asc" : "desc"; }
+        updateView();
+      };
+    }
+    for (const [selector, key, render] of [["#accountPager", "page", renderTable], ["#postPager", "postPage", renderCoverage]]) {
+      for (const b of $$(selector + " button")) b.onclick = () => {
+        S[key] += Number(b.dataset.step);
+        render();
+        $(selector).previousElementSibling.scrollTop = 0;
+      };
+    }
+    $("#lowPct").onchange = $("#lowPosts").onchange = () => {
+      S.settings.lowPct = clamp(Number($("#lowPct").value || 10), 0, 100);
+      S.settings.lowPosts = clamp(Math.floor(Number($("#lowPosts").value || 1)), 0, Number.MAX_SAFE_INTEGER);
+      if (!$("#results").classList.contains("hidden")) { S.page = 0; renderAll(); }
+    };
   }
 
-  function destroy(){S.cancelled=true;S.ratioCancelled=true;S.host?.remove();try{delete window.__IG_ENGAGEMENT_AUDITOR__}catch{}}
+  function destroy() {
+    S.cancelled = S.ratioCancelled = true;
+    S.controller?.abort();
+    S.host?.remove();
+    try { delete window.__IG_ENGAGEMENT_AUDITOR__; } catch {}
+  }
+
   S.destroy=destroy;
   build(); reset(); controls(); renderMetrics(); toast("Instagram Engagement Auditor V3 loaded. Review settings, then start the read-only audit.");
 })();
