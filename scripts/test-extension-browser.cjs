@@ -350,6 +350,21 @@ async function dashboard(page, json) {
   await checkLayout(page);
 }
 
+// WebKit can resolve addCookies before a loaded tab sees the update.
+// Finish each synthetic sign-in transition in that tab before invoking the extension.
+async function fixtureSession(page, id) {
+  assert.equal(new URL(page.url()).origin, origin);
+  await page.evaluate(value => {
+    document.cookie = value
+      ? "ds_user_id=" + value + "; Path=/; Secure"
+      : "ds_user_id=; Path=/; Secure; Max-Age=0";
+  }, id);
+  await page.waitForFunction(value => {
+    const identity = document.cookie.split(/;\s*/).find(item => item.startsWith('ds_user_id='));
+    return value ? identity === 'ds_user_id=' + value : !identity;
+  }, id);
+}
+
 async function failures(page, network, bridge) {
   const send = name => bridge.send({ type: 'iga_v4_' + name });
   const at = selector => page.locator(selector);
@@ -381,23 +396,23 @@ async function failures(page, network, bridge) {
   assert.equal(network.calls.length, beforeClose, 'Closing the auditor must stop scanning');
 
   // A signed-out tab must not receive the previous account's saved state.
-  await page.context().clearCookies();
+  await fixtureSession(page, null);
   await send('launch');
   await at(host).getByText(/Log in to instagram/i).first().waitFor();
   assert.equal(network.calls.length, beforeClose);
   await send('close');
-  await page.context().addCookies([{ url: origin + '/', name: 'ds_user_id', value: owner }]);
+  await fixtureSession(page, owner);
   await send('launch');
   await at(action('discard')).tap();
   const switched = network.holdNext();
   await at(quick).tap();
   await switched();
-  await page.context().addCookies([{ url: origin + '/', name: 'ds_user_id', value: '930001' }]);
+  await fixtureSession(page, '930001');
   network.release();
   await at(host).getByText(/account changed/i).waitFor();
   assert.equal(network.calls.length, beforeClose + 1, 'Account change must interrupt the scan');
   await send('close');
-  await page.context().addCookies([{ url: origin + '/', name: 'ds_user_id', value: owner }]);
+  await fixtureSession(page, owner);
   await send('launch');
   await at(action('clear-history')).tap();
   await at(action('confirm-clear')).tap();
@@ -417,8 +432,8 @@ async function testDevice(browser, device, viewport) {
   const network = await intercept(context);
   const page = await context.newPage();
   try {
-    await context.addCookies([{ url: origin + '/', name: 'ds_user_id', value: owner }]);
     await page.goto(origin + '/');
+    await fixtureSession(page, owner);
     const bridge = await inject(page);
     assert.equal((await bridge.send({ type: 'iga_v4_status' })).open, false);
     assert.equal(await page.locator(host).count(), 0);
