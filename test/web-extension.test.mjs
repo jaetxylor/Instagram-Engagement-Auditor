@@ -33,7 +33,7 @@ test("extension content script is dormant until the user invokes the toolbar act
 test("popup executes only packaged JavaScript and contains mobile onboarding copy", () => {
   assert.equal(/<script[^>]+src=["']https?:\/\//i.test(popupHtml), false);
   assert.match(popupHtml, /Run Engagement Audit/);
-  assert.match(popupHtml, /Privacy & safety/);
-  assert.match(popupJs, /iga_v4_launch/);
+  assert.match(popupHtml, /Privacy &amp; safety/);
+  assert.match(popupJs, /iga_v4_/);
   assert.equal(/\beval\s*\(|new\s+Function\s*\(/.test(popupJs), false);
 });

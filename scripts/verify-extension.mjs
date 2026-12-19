@@ -16,14 +16,25 @@ if (manifest.action?.default_popup !== "popup.html") failures.push("Toolbar acti
 if (!Array.isArray(manifest.content_scripts) || manifest.content_scripts.length !== 1) failures.push("Expected one scoped content script registration.");
 if (!manifest.content_scripts?.[0]?.js?.includes("content.js")) failures.push("content.js is not registered in the manifest.");
 
-const allHosts = [
-  ...(manifest.host_permissions ?? []),
-  ...((manifest.content_scripts ?? []).flatMap(item => item.matches ?? []))
-];
-if (!allHosts.length) failures.push("Instagram host access is missing.");
-for (const host of allHosts) {
-  if (host === "<all_urls>" || host.includes("*://*/*")) failures.push(`Over-broad host permission is not allowed: ${host}`);
-  if (!host.includes("instagram.com")) failures.push(`Unexpected non-Instagram host permission: ${host}`);
+const allowed = ["https://instagram.com/*", "https://www.instagram.com/*", "https://m.instagram.com/*"];
+const registration = manifest.content_scripts?.[0];
+if (registration?.all_frames !== false || registration?.run_at !== "document_idle") failures.push("Inject only into the main document at idle.");
+for (const hosts of [manifest.host_permissions, registration?.matches]) {
+  if (hosts?.length !== allowed.length || allowed.some(h => !hosts.includes(h))) failures.push("Unexpected Instagram host scope.");
+}
+const pkg = JSON.parse(await readFile(path.join(ROOT, "package.json"), "utf8"));
+if (manifest.version !== pkg.version || !content.includes(`const AUDITOR_VERSION = "${pkg.version}"`)) failures.push("Package, extension and scanner versions must match.");
+if (!manifest.icons?.[1024] || !manifest.action?.default_icon?.[32]) failures.push("Missing packaged artwork.");
+for (const icons of [manifest.icons, manifest.action?.default_icon]) {
+  for (const [size, file] of Object.entries(icons ?? {})) {
+    const png = await readFile(path.join(DIR, file));
+    if (png.readUInt32BE(16) !== Number(size) || png.readUInt32BE(20) !== Number(size) ||
+        png[25] !== (icons === manifest.icons ? 2 : 4)) failures.push(`Incorrect icon size or color format in ${file}.`);
+  }
+}
+const dashboard = await readFile(path.join(DIR, "index.html"), "utf8");
+for (const file of ["dashboard.css", "dashboard.mjs", "report.mjs"]) {
+  if (!(await readFile(path.join(DIR, file))).length) failures.push(`Missing viewer dependency ${file}.`);
 }
 
 for (const permission of manifest.permissions ?? []) {
@@ -36,7 +47,7 @@ if (/\beval\s*\(|new\s+Function\s*\(/.test(content) || /\beval\s*\(|new\s+Functi
 if (/davidarroyo/i.test(content + popupHtml + popupJs)) failures.push("Unexpected David Arroyo attribution/reference found.");
 
 const remoteScript = /<script[^>]+src=["']https?:\/\//i;
-if (remoteScript.test(popupHtml)) failures.push("Popup must not execute remotely hosted JavaScript.");
+if (remoteScript.test(popupHtml + dashboard)) failures.push("Popup must not execute remotely hosted JavaScript.");
 
 for (const pattern of [
   /\/api\/v1\/friendships\/[^/]+\/(?:create|destroy)\//i,

@@ -1,26 +1,24 @@
+import { countOrNull } from "../core/statistics.mjs";
 import { calculateFollowRatio } from "../core/engagement.mjs";
 import { patchAuditRun } from "../core/audit-schema.mjs";
+import { isTerminalError, throwIfAborted } from "../runtime/request-client.mjs";
 
 const COMPLETION_HANDLERS = new WeakMap();
 
 function idOf(account) {
-  return String(account?.id ?? account?.pk ?? account?.userId ?? "");
-}
-
-function finite(value) {
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? number : null;
+  const id = account?.id ?? account?.pk ?? account?.userId;
+  return typeof id === "string" || Number.isSafeInteger(id) ? String(id).trim() : "";
 }
 
 function existingCounts(account) {
-  const followers = finite(account?.followerCount ?? account?.profileFollowers ?? account?.followers);
-  const following = finite(account?.followingCount ?? account?.profileFollowing ?? account?.following);
+  const followers = countOrNull(account?.followerCount ?? account?.profileFollowers ?? account?.followers);
+  const following = countOrNull(account?.followingCount ?? account?.profileFollowing ?? account?.following);
   return followers != null && following != null ? { followers, following } : null;
 }
 
 function normalizeCacheRecord(record) {
-  const followers = finite(record?.followers);
-  const following = finite(record?.following);
+  const followers = countOrNull(record?.followers);
+  const following = countOrNull(record?.following);
   if (followers == null || following == null) return null;
   return {
     followers,
@@ -72,8 +70,8 @@ export function applyProfileEnrichmentToRun(run, enrichmentResult) {
   const existing = new Map((run?.enrichments?.profileCounts ?? []).map(record => [String(record?.id ?? ""), record]).filter(([id]) => id));
   for (const result of enrichmentResult?.results ?? []) {
     const id = idOf(result);
-    const counts = result?.profileCounts;
-    if (!id || !counts || !Number.isFinite(counts.followers) || !Number.isFinite(counts.following)) continue;
+    const counts = normalizeCacheRecord(result?.profileCounts);
+    if (!id || !counts) continue;
     existing.set(id, {
       id,
       username: result?.username ?? "",
@@ -103,10 +101,14 @@ export async function enrichProfileCounts({
     throw new Error("The selected connector does not support profile follower/following counts.");
   }
 
+  throwIfAborted(signal);
+  connector.assertSession?.();
   const unique = new Map();
   for (const account of accounts ?? []) {
     const id = idOf(account);
-    if (id && !unique.has(id)) unique.set(id, account);
+    if (id && (!unique.has(id) || (!existingCounts(unique.get(id)) && existingCounts(account)))) {
+      unique.set(id, account);
+    }
   }
 
   const total = unique.size;
@@ -117,8 +119,8 @@ export async function enrichProfileCounts({
   const results = [];
   const errors = [];
 
-  for (const account of unique.values()) {
-    if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  async function enrich(account) {
+    throwIfAborted(signal);
     const id = idOf(account);
     const username = account?.username ?? "";
     let counts = existingCounts(account);
@@ -128,6 +130,7 @@ export async function enrichProfileCounts({
 
     if (!counts && cache?.get) {
       counts = normalizeCacheRecord(await cache.get(id));
+      throwIfAborted(signal);
       if (counts) {
         source = "cache";
         cached += 1;
@@ -136,21 +139,25 @@ export async function enrichProfileCounts({
 
     if (!counts) {
       try {
-        counts = await connector.getProfileCounts({ id, username, signal });
+        counts = normalizeCacheRecord(await connector.getProfileCounts({ id, username, signal }));
+        throwIfAborted(signal);
+        if (!counts) throw new Error("Profile counts are unavailable.");
         source = "connector";
-        if (cache?.set && counts) {
-          await cache.set(id, {
-            ...counts,
-            username,
-            fetchedAt: new Date().toISOString(),
-            source: connector.id ?? "connector"
-          });
-        }
       } catch (error) {
+        throwIfAborted(signal);
+        if (isTerminalError(error) || !continueOnError) throw error;
         failed += 1;
         errors.push({ id, username, message: error?.message ?? String(error) });
-        if (!continueOnError) throw error;
       }
+    }
+
+    if (counts && source !== "cache" && cache?.set) {
+      const saved = await cache.set(id, {
+        id, followers: counts.followers, following: counts.following, source,
+        fetchedAt: counts.fetchedAt ?? null
+      }, { defer: true });
+      throwIfAborted(signal);
+      counts.fetchedAt = saved?.fetchedAt ?? counts.fetchedAt;
     }
 
     results.push(decorateProfileCounts(account, counts, {
@@ -161,6 +168,22 @@ export async function enrichProfileCounts({
     completed += 1;
     onProgress?.({ completed, total, failed, cached, embedded, accountId: id, username });
   }
+
+  try {
+    for (const account of unique.values()) {
+      await enrich(account);
+      // Cached profiles can otherwise monopolize the UI thread until the whole scan ends.
+      if (completed % 50 === 0 && completed < total) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        connector.assertSession?.();
+      }
+    }
+  } finally {
+    // One storage write for the batch, including any completed work on pause.
+    await cache?.flush?.();
+  }
+  throwIfAborted(signal);
+  connector.assertSession?.();
 
   const result = {
     results,

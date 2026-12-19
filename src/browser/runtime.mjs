@@ -1,4 +1,4 @@
-import { createAuditEngine } from "../core/audit-engine.mjs";
+import { createAuditEngine, reclassifyAuditRun } from "../core/audit-engine.mjs";
 import { createInstagramBrowserConnector } from "../connectors/instagram-browser.mjs";
 import { applyProfileEnrichmentToRun, registerProfileEnrichmentCompletionHandler } from "../product/profile-enrichment.mjs";
 import { createCheckpointStore } from "../storage/checkpoint-store.mjs";
@@ -20,7 +20,7 @@ export function createBrowserAuditRuntime({
   connector = null,
   checkpointStore = null,
   documentRef = globalThis.document,
-  indexedDB = globalThis.indexedDB,
+  indexedDB,
   requestClient = null,
   requestClientOptions = {},
   refreshPostCounts = true
@@ -45,11 +45,13 @@ export function createBrowserAuditRuntime({
 
   async function findResumableAudit({ signal = null } = {}) {
     const account = await getAccountContext(signal);
-    return resolvedStore.getLatest({
+    const run = await resolvedStore.getLatest({
       accountId: account.id,
       sourceType: resolvedConnector.sourceType,
       statuses: RESUMABLE_STATUSES
     });
+    resolvedConnector.assertSession?.(account.id);
+    return run;
   }
 
   async function runAudit({
@@ -73,7 +75,7 @@ export function createBrowserAuditRuntime({
     return run;
   }
 
-  async function persistProfileEnrichment(enrichmentResult) {
+  async function updateCompletedAudit(update) {
     let run = activeRun;
 
     if (!run?.id) {
@@ -85,11 +87,12 @@ export function createBrowserAuditRuntime({
       });
     }
 
-    if (!run?.id) throw new Error("No active audit checkpoint is available for profile enrichment.");
-
+    if (!run?.id || run.status !== "complete") throw new Error("A completed audit is required.");
+    resolvedConnector.assertSession?.(run.source.accountId);
     const checkpoint = await resolvedStore.get(run.id) ?? run;
-    const enrichedRun = applyProfileEnrichmentToRun(checkpoint, enrichmentResult);
-    const savedRun = await resolvedStore.save(enrichedRun);
+    resolvedConnector.assertSession?.(checkpoint.source.accountId);
+    const savedRun = await resolvedStore.save(update(checkpoint));
+    resolvedConnector.assertSession?.(savedRun.source.accountId);
 
     if (activeRun?.id === savedRun.id) {
       replaceRunContents(activeRun, savedRun);
@@ -98,6 +101,14 @@ export function createBrowserAuditRuntime({
 
     activeRun = savedRun;
     return savedRun;
+  }
+
+  function persistProfileEnrichment(enrichmentResult) {
+    return updateCompletedAudit(run => applyProfileEnrichmentToRun(run, enrichmentResult));
+  }
+
+  function reclassifyAudit(thresholds) {
+    return updateCompletedAudit(run => reclassifyAuditRun(run, thresholds));
   }
 
   registerProfileEnrichmentCompletionHandler(resolvedConnector, persistProfileEnrichment);
@@ -121,6 +132,7 @@ export function createBrowserAuditRuntime({
     findResumableAudit,
     runAudit,
     persistProfileEnrichment,
+    reclassifyAudit,
     discardAudit,
     clearLocalHistory
   });

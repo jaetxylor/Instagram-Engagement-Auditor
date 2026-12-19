@@ -1,13 +1,11 @@
-import { average, clamp, iqrFilter, median } from "./statistics.mjs";
+import { average, clamp, countOrNull, iqrFilter, median } from "./statistics.mjs";
 
 export function calculatePostEngagementRate({ likes, comments, followers }) {
-  const likeCount = Number(likes);
-  const commentCount = Number(comments);
-  const followerCount = Number(followers);
+  const likeCount = countOrNull(likes);
+  const commentCount = countOrNull(comments);
+  const followerCount = countOrNull(followers);
 
-  if (!Number.isFinite(likeCount) || likeCount < 0) return null;
-  if (!Number.isFinite(commentCount) || commentCount < 0) return null;
-  if (!Number.isFinite(followerCount) || followerCount <= 0) return null;
+  if (likeCount == null || commentCount == null || !followerCount) return null;
 
   return ((likeCount + commentCount) / followerCount) * 100;
 }
@@ -16,20 +14,20 @@ export function calculateProfileEngagementMetrics(posts, followerCount, {
   recentPostLimit = 12,
   outlierMultiplier = 1.5
 } = {}) {
-  const followers = Number(followerCount);
+  const followers = countOrNull(followerCount);
   const normalized = Array.from(posts ?? [])
     .map(post => ({
       id: String(post?.id ?? post?.pk ?? ""),
-      timestamp: Number(post?.timestamp ?? post?.takenAt ?? post?.taken_at ?? 0),
-      likes: Number(post?.likeCount ?? post?.likes),
-      comments: Number(post?.commentCount ?? post?.comments)
+      timestamp: postTimestamp(post),
+      likes: post?.likesHidden ? null : countOrNull(post?.likeCount ?? post?.likes),
+      comments: countOrNull(post?.commentCount ?? post?.comments)
     }))
-    .filter(post => Number.isFinite(post.likes) && post.likes >= 0 && Number.isFinite(post.comments) && post.comments >= 0)
+    .filter(post => post.likes != null && post.comments != null)
     .sort((a, b) => b.timestamp - a.timestamp);
 
-  if (!Number.isFinite(followers) || followers <= 0 || !normalized.length) {
+  if (!followers || !normalized.length) {
     return {
-      followerCount: Number.isFinite(followers) ? followers : null,
+      followerCount: followers,
       usablePosts: normalized.length,
       recentPosts: 0,
       profileEngagementRate: null,
@@ -69,6 +67,59 @@ export function calculateProfileEngagementMetrics(posts, followerCount, {
   };
 }
 
+function postTimestamp(post) {
+  return countOrNull(post?.timestamp ?? post?.takenAt ?? post?.taken_at) ?? 0;
+}
+
+// A comment timestamp records a different event. Last activity here means the
+// publication date of the newest post the account interacted with.
+function postDate(post) {
+  const timestamp = postTimestamp(post);
+  if (!timestamp) return null;
+  const date = new Date(timestamp < 1e11 ? timestamp * 1000 : timestamp);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+export function observationsByAccount(run, include = () => true) {
+  const owner = String(run?.source?.accountId ?? "");
+  const dates = new Map((run?.posts ?? []).map(post => [String(post.id ?? post.pk), postDate(post)]));
+  const accounts = new Map();
+
+  function observe(event, isComment) {
+    const id = String(event?.userId ?? "");
+    const post = String(event?.postId ?? "");
+    if (!id || !post || id === owner || !include(id)) return;
+    let stat = accounts.get(id);
+    if (!stat) {
+      stat = { username: "", liked: new Set(), commented: new Set(), comments: 0, last: null };
+      accounts.set(id, stat);
+    }
+    if (!stat.username && event.username) stat.username = event.username;
+    if (isComment) {
+      stat.comments++;
+      stat.commented.add(post);
+    } else {
+      stat.liked.add(post);
+    }
+    const date = dates.get(post);
+    if (date && (!stat.last || date > stat.last)) stat.last = date;
+  }
+
+  for (const like of run?.observations?.likes ?? []) observe(like, false);
+  for (const comment of run?.observations?.comments ?? []) observe(comment, true);
+  for (const [id, stat] of accounts) {
+    accounts.set(id, {
+      username: stat.username,
+      likes: stat.liked.size,
+      comments: stat.comments,
+      extraComments: stat.comments - stat.commented.size,
+      engagedPosts: new Set([...stat.liked, ...stat.commented]).size,
+      last: stat.last
+    });
+  }
+  return accounts;
+}
+
 export function classifyFollowerObservation({
   likes = 0,
   comments = 0,
@@ -77,12 +128,13 @@ export function classifyFollowerObservation({
   lowParticipationPercent = 10,
   lowEngagedPosts = 1,
   confidence = { level: "low", percent: null, reasons: [] },
-  extraComments = 0
+  extraComments = 0,
+  last = null
 } = {}) {
-  const observedLikes = Math.max(0, Number(likes) || 0);
-  const observedComments = Math.max(0, Number(comments) || 0);
-  const observedEngagedPosts = Math.max(0, Number(engagedPosts) || 0);
-  const scannedPosts = Math.max(0, Number(totalPosts) || 0);
+  const observedLikes = countOrNull(likes) ?? 0;
+  const observedComments = countOrNull(comments) ?? 0;
+  const observedEngagedPosts = countOrNull(engagedPosts) ?? 0;
+  const scannedPosts = countOrNull(totalPosts) ?? 0;
   const participationPercent = scannedPosts > 0
     ? clamp((observedEngagedPosts / scannedPosts) * 100, 0, 100)
     : 0;
@@ -112,7 +164,8 @@ export function classifyFollowerObservation({
     label = "Active";
   }
 
-  const weightedScore = observedLikes + observedComments * 3 + Math.max(0, Number(extraComments) || 0) * 0.25;
+  const commentedPosts = Math.max(0, observedComments - (countOrNull(extraComments) ?? 0));
+  const weightedScore = observedLikes + commentedPosts * 3;
 
   return {
     key,
@@ -120,6 +173,9 @@ export function classifyFollowerObservation({
     observed: {
       likes: observedLikes,
       comments: observedComments,
+      likedPosts: observedLikes,
+      commentedPosts,
+      last,
       postsEngaged: observedEngagedPosts,
       totalPosts: scannedPosts,
       participationPercent,
@@ -134,11 +190,10 @@ export function classifyFollowerObservation({
 }
 
 export function calculateFollowRatio({ followers, following }) {
-  const followerCount = Number(followers);
-  const followingCount = Number(following);
+  const followerCount = countOrNull(followers);
+  const followingCount = countOrNull(following);
 
-  if (!Number.isFinite(followerCount) || followerCount < 0) return null;
-  if (!Number.isFinite(followingCount) || followingCount < 0) return null;
+  if (followerCount == null || followingCount == null) return null;
 
   return {
     followers: followerCount,

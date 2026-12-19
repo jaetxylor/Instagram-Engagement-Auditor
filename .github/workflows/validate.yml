@@ -40,3 +40,36 @@ jobs:
           path: dist/web-extension/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Verify Safari upload ZIP
+        run: python3 scripts/package-safari.py
+
+      - name: Upload App Store Connect package
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: engagement-auditor-safari-upload
+          path: dist/Engagement-Auditor-Safari-*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  mobile-browsers:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build production resources
+        run: npm run build:extension
+      - name: Install test browsers
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps webkit chromium
+      - name: Exercise phone and tablet layouts in WebKit
+        run: PLAYWRIGHT_BROWSER=webkit npm run test:browser
+      - name: Exercise phone and tablet layouts in Chromium
+        if: success() || failure()
+        run: PLAYWRIGHT_BROWSER=chromium npm run test:browser

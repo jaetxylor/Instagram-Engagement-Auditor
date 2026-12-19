@@ -5,7 +5,7 @@ function unquote(value) {
 }
 
 export function normalizeSafariBundleIdentifiers(source, {
-  appBundleIdentifier = "com.jaetxylor.engagementauditor.dev"
+  appBundleIdentifier = "com.jaetxylor.engagementauditor"
 } = {}) {
   if (typeof source !== "string" || !source.length) {
     throw new TypeError("A generated Xcode project.pbxproj source string is required.");

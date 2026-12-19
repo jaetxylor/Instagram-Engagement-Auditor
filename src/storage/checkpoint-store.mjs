@@ -4,6 +4,13 @@ function clone(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
 }
 
+function matchesCheckpoint({ accountId = null, sourceType = null, statuses = null } = {}) {
+  const allowed = Array.isArray(statuses) ? new Set(statuses) : null;
+  return run => (accountId == null || String(run.source?.accountId) === String(accountId)) &&
+    (sourceType == null || run.source?.type === sourceType) &&
+    (!allowed || allowed.has(run.status));
+}
+
 export class MemoryCheckpointStore {
   constructor() {
     this.runs = new Map();
@@ -28,15 +35,13 @@ export class MemoryCheckpointStore {
       .map(clone);
   }
 
-  async getLatest({ accountId = null, sourceType = null, statuses = null } = {}) {
-    const allowed = Array.isArray(statuses) ? new Set(statuses) : null;
-    const runs = await this.list({ limit: Number.MAX_SAFE_INTEGER });
-    return runs.find(run => {
-      if (accountId != null && String(run.source?.accountId) !== String(accountId)) return false;
-      if (sourceType != null && run.source?.type !== sourceType) return false;
-      if (allowed && !allowed.has(run.status)) return false;
-      return true;
-    }) ?? null;
+  async getLatest(options) {
+    const matches = matchesCheckpoint(options);
+    let latest = null;
+    for (const run of this.runs.values()) {
+      if (matches(run) && (!latest || run.updatedAt > latest.updatedAt)) latest = run;
+    }
+    return clone(latest);
   }
 
   async delete(id) {
@@ -125,8 +130,7 @@ export class IndexedDbCheckpointStore {
     const db = await this.open();
     const tx = db.transaction(this.storeName, "readonly");
     const done = transactionPromise(tx);
-    const result = await requestPromise(tx.objectStore(this.storeName).get(String(id)));
-    await done;
+    const [result] = await Promise.all([requestPromise(tx.objectStore(this.storeName).get(String(id))), done]);
     return result ? clone(result) : null;
   }
 
@@ -134,8 +138,7 @@ export class IndexedDbCheckpointStore {
     const db = await this.open();
     const tx = db.transaction(this.storeName, "readonly");
     const done = transactionPromise(tx);
-    const rows = await requestPromise(tx.objectStore(this.storeName).getAll());
-    await done;
+    const [rows] = await Promise.all([requestPromise(tx.objectStore(this.storeName).getAll()), done]);
 
     return rows
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
@@ -143,16 +146,24 @@ export class IndexedDbCheckpointStore {
       .map(clone);
   }
 
-  async getLatest({ accountId = null, sourceType = null, statuses = null } = {}) {
-    const allowed = Array.isArray(statuses) ? new Set(statuses) : null;
-    const runs = await this.list({ limit: Number.MAX_SAFE_INTEGER });
-
-    return runs.find(run => {
-      if (accountId != null && String(run.source?.accountId) !== String(accountId)) return false;
-      if (sourceType != null && run.source?.type !== sourceType) return false;
-      if (allowed && !allowed.has(run.status)) return false;
-      return true;
-    }) ?? null;
+  async getLatest(options) {
+    const matches = matchesCheckpoint(options);
+    const db = await this.open();
+    const tx = db.transaction(this.storeName, "readonly");
+    // A single run can hold thousands of interactions. Read newest first and
+    // stop immediately once we have the matching checkpoint for this account.
+    const firstMatch = new Promise((resolve, reject) => {
+      const request = tx.objectStore(this.storeName).index("updatedAt").openCursor(null, "prev");
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return resolve(null);
+        if (matches(cursor.value)) return resolve(cursor.value);
+        cursor.continue();
+      };
+      request.onerror = () => reject(request.error ?? new Error("Could not read the latest audit."));
+    });
+    const [result] = await Promise.all([firstMatch, transactionPromise(tx)]);
+    return result;
   }
 
   async delete(id) {
@@ -179,9 +190,60 @@ export class IndexedDbCheckpointStore {
   }
 }
 
-export function createCheckpointStore(options = {}) {
-  if (options.memory || (!options.indexedDB && !globalThis.indexedDB)) {
-    return new MemoryCheckpointStore();
+const SESSION_WARNING = "Persistent storage is unavailable. New checkpoints last only in this tab. Export your results before closing or reloading.";
+
+// Safari may expose indexedDB but deny opening it, or exhaust the quota
+// during a long scan. Preserve the current checkpoint in this tab in either case.
+class BrowserCheckpointStore {
+  constructor(database) {
+    this.database = database;
+    this.memory = database ? null : new MemoryCheckpointStore();
   }
-  return new IndexedDbCheckpointStore(options);
+
+  get persistenceWarning() {
+    return this.memory ? SESSION_WARNING : null;
+  }
+
+  async access(method, argument) {
+    if (!this.memory) {
+      try {
+        return await this.database[method](argument);
+      } catch (error) {
+        // Validation failures should surface regardless of storage mode.
+        if (error instanceof TypeError) throw error;
+        this.memory = new MemoryCheckpointStore();
+      }
+    }
+    return this.memory[method](argument);
+  }
+
+  save(run) { return this.access("save", run); }
+  get(id) { return this.access("get", id); }
+  list(options) { return this.access("list", options); }
+  getLatest(options) { return this.access("getLatest", options); }
+
+  // Never report a successful removal of persistent data if it failed.
+  async delete(id) {
+    const removed = await this.memory?.delete(id);
+    return this.database ? this.database.delete(id) : removed;
+  }
+
+  async clear() {
+    await this.memory?.clear();
+    if (this.database) await this.database.clear();
+  }
+
+  async close() {
+    if (this.database?.dbPromise) await this.database.close();
+  }
+}
+
+export function createCheckpointStore(options = {}) {
+  if (options.memory) return new MemoryCheckpointStore();
+  let indexedDB = options.indexedDB;
+  if (indexedDB === undefined) {
+    try { indexedDB = globalThis.indexedDB; } catch { indexedDB = null; }
+  }
+  const database = indexedDB ? new IndexedDbCheckpointStore({ ...options, indexedDB }) : null;
+  return new BrowserCheckpointStore(database);
 }

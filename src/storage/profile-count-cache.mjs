@@ -4,22 +4,25 @@ function clone(value) {
 
 export class MemoryProfileCountCache {
   constructor({ ttlMs = 7 * 24 * 60 * 60 * 1000, now = () => Date.now() } = {}) {
+    this.persistent = false;
     this.ttlMs = Math.max(0, Number(ttlMs) || 0);
     this.now = now;
     this.records = new Map();
   }
 
   isFresh(record) {
-    if (!record) return false;
+    if (!Number.isSafeInteger(record?.followers) || record.followers < 0 ||
+        !Number.isSafeInteger(record?.following) || record.following < 0) return false;
     if (!this.ttlMs) return true;
     const timestamp = Date.parse(record.fetchedAt ?? "");
-    return Number.isFinite(timestamp) && this.now() - timestamp <= this.ttlMs;
+    const age = this.now() - timestamp;
+    return Number.isFinite(age) && age >= 0 && age <= this.ttlMs;
   }
 
   async get(id) {
     const key = String(id ?? "");
     const record = this.records.get(key) ?? null;
-    if (!this.isFresh(record)) {
+    if (!this.isFresh(record) || (record.id != null && String(record.id) !== key)) {
       if (record) this.records.delete(key);
       return null;
     }
@@ -56,8 +59,10 @@ export class LocalStorageProfileCountCache extends MemoryProfileCountCache {
     super({ ttlMs, now });
     if (!storage) throw new Error("Local storage is unavailable in this environment.");
     this.storage = storage;
+    this.persistent = true;
     this.key = key;
     this.loaded = false;
+    this.dirty = false;
   }
 
   load() {
@@ -65,53 +70,71 @@ export class LocalStorageProfileCountCache extends MemoryProfileCountCache {
     this.loaded = true;
     try {
       const parsed = JSON.parse(this.storage.getItem(this.key) || "{}");
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
       for (const [id, record] of Object.entries(parsed ?? {})) {
-        if (this.isFresh(record)) this.records.set(String(id), record);
+        if (id && (record?.id == null || String(record.id) === id) && this.isFresh(record)) {
+          this.records.set(id, record);
+        }
       }
-      this.persist();
-    } catch {
+    } catch (error) {
       this.records.clear();
-      try { this.storage.removeItem(this.key); } catch {}
+      if (!(error instanceof SyntaxError)) this.persistent = false;
     }
   }
 
-  persist() {
+  flush() {
+    if (!this.dirty) return;
     try {
       this.storage.setItem(this.key, JSON.stringify(Object.fromEntries(this.records)));
-    } catch {}
+      this.persistent = true;
+      this.dirty = false;
+    } catch {
+      this.persistent = false;
+    }
   }
 
   async get(id) {
     this.load();
-    const value = await super.get(id);
-    this.persist();
-    return value;
+    return super.get(id);
   }
 
-  async set(id, record) {
+  async set(id, record, { defer = false } = {}) {
     this.load();
     const value = await super.set(id, record);
-    this.persist();
+    this.dirty = true;
+    if (!defer) this.flush();
     return value;
   }
 
   async delete(id) {
     this.load();
     const removed = await super.delete(id);
-    this.persist();
+    this.dirty = true;
+    this.flush();
     return removed;
   }
 
   async clear() {
     this.load();
     await super.clear();
-    try { this.storage.removeItem(this.key); } catch {}
+    this.dirty = false;
+    try {
+      this.storage.removeItem(this.key);
+      this.persistent = true;
+    } catch {
+      this.persistent = false;
+    }
   }
 }
 
 export function createProfileCountCache(options = {}) {
-  if (options.memory || !options.storage && !globalThis.localStorage) {
-    return new MemoryProfileCountCache(options);
+  if (!options.memory) {
+    try {
+      const storage = options.storage ?? (options.windowRef ?? globalThis).localStorage;
+      if (storage) return new LocalStorageProfileCountCache({ ...options, storage });
+    } catch {
+      // A restricted Safari tab may throw while reading the storage property itself.
+    }
   }
-  return new LocalStorageProfileCountCache(options);
+  return new MemoryProfileCountCache(options);
 }

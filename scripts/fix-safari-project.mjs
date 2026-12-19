@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { normalizeSafariBundleIdentifiers } from "./lib/safari-project.mjs";
 
-const [projectPathArgument, appBundleIdentifier = "com.jaetxylor.engagementauditor.dev"] = process.argv.slice(2);
+const [projectPathArgument, appBundleIdentifier = "com.jaetxylor.engagementauditor"] = process.argv.slice(2);
 if (!projectPathArgument) {
   console.error("Usage: node scripts/fix-safari-project.mjs <project.pbxproj> [app-bundle-identifier]");
   process.exit(2);

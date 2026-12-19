@@ -35,3 +35,22 @@ test("unknown preset falls back to quick without mutating defaults", () => {
   assert.equal(first.id, "quick");
   assert.equal(second.configuration.postLimit, 12);
 });
+
+test("custom thresholds preserve explicit zeroes and settings stay bounded", () => {
+  const zero = resolveScanConfiguration({
+    preset: "custom",
+    overrides: { postLimit: "0", lowEngagedPosts: "0", lowParticipationPercent: 0, refreshPostCounts: false }
+  });
+  assert.equal(zero.postLimit, 0);
+  assert.equal(zero.lowEngagedPosts, 0);
+  assert.equal(zero.lowParticipationPercent, 0);
+  assert.equal(zero.refreshPostCounts, false);
+  const bounded = resolveScanConfiguration({
+    preset: "constructor",
+    overrides: { postLimit: "", lowEngagedPosts: 2.9, lowParticipationPercent: 150 }
+  });
+  assert.equal(bounded.postLimit, 12);
+  assert.equal(bounded.lowEngagedPosts, 2);
+  assert.equal(bounded.lowParticipationPercent, 100);
+  assert.equal(bounded.preset, "quick");
+});

@@ -1,4 +1,5 @@
-import { calculateFollowRatio } from "../core/engagement.mjs";
+import { countOrNull } from "../core/statistics.mjs";
+import { calculateFollowRatio, classifyFollowerObservation, observationsByAccount } from "../core/engagement.mjs";
 
 function idOf(value) {
   return String(value?.id ?? value?.pk ?? value?.userId ?? "");
@@ -14,16 +15,11 @@ function round(value, digits = 2) {
   return Math.round(value * factor) / factor;
 }
 
-function finiteOrNull(value) {
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? number : null;
-}
-
 function profileFields(user = {}) {
   return {
     profilePicture: user?.profilePicture ?? user?.profile_pic_url ?? user?.pic ?? "",
-    followerCount: finiteOrNull(user?.followerCount ?? user?.profileFollowers ?? user?.followers),
-    followingCount: finiteOrNull(user?.followingCount ?? user?.profileFollowing ?? user?.following)
+    followerCount: countOrNull(user?.followerCount ?? user?.profileFollowers ?? user?.followers),
+    followingCount: countOrNull(user?.followingCount ?? user?.profileFollowing ?? user?.following)
   };
 }
 
@@ -65,7 +61,9 @@ export function buildAuditOverview(run) {
   const warnings = safeArray(run?.diagnostics?.warnings);
   const errors = safeArray(run?.diagnostics?.errors);
   const progress = run?.progress ?? {};
-  const profileCounts = safeArray(run?.enrichments?.profileCounts);
+  const profileCounts = safeArray(run?.enrichments?.profileCounts)
+    .map(record => calculateFollowRatio(record))
+    .filter(Boolean);
 
   return {
     auditId: run?.id ?? null,
@@ -75,8 +73,8 @@ export function buildAuditOverview(run) {
       username: run?.source?.accountUsername ?? null
     },
     relationships: {
-      followers: followers.length,
-      following: following.length,
+      followers: followerIds.size,
+      following: followingIds.size,
       mutuals,
       notFollowingBack,
       youDoNotFollow
@@ -92,19 +90,20 @@ export function buildAuditOverview(run) {
     classifications: classificationCounts,
     enrichments: {
       profileCountsAvailable: profileCounts.length,
-      moreFollowingThanFollowers: profileCounts.filter(record => Number(record?.following) > Number(record?.followers)).length
+      moreFollowingThanFollowers: profileCounts.filter(record => record.moreFollowingThanFollowers).length
     },
     auditQuality: {
       identityCoveragePercent: round(run?.coverage?.overallPercent, 1),
       confidenceLevel: run?.coverage?.confidence?.level ?? "low",
       confidenceReasons: safeArray(run?.coverage?.confidence?.reasons),
       incompletePosts: Number(run?.coverage?.incompletePosts ?? 0),
+      unknownPosts: Number(run?.coverage?.unknownPosts ?? 0),
       missingModalities: safeArray(run?.coverage?.missingModalities)
     },
     progress: {
       phase: progress.phase ?? null,
       completedItems: Number(progress.completedItems ?? 0),
-      totalItems: Number.isFinite(Number(progress.totalItems)) ? Number(progress.totalItems) : null,
+      totalItems: countOrNull(progress.totalItems),
       percent: round(Number(progress.percent ?? 0), 0),
       message: progress.message ?? ""
     },
@@ -114,7 +113,7 @@ export function buildAuditOverview(run) {
       requestCount: Number(run?.diagnostics?.requestCount ?? 0),
       retries: Number(run?.diagnostics?.retries ?? 0)
     },
-    canResume: !["complete", "pending"].includes(run?.status) && safeArray(progress.completedItemIds).length > 0
+    canResume: ["running", "paused", "failed", "cancelled"].includes(run?.status) && Boolean(run?.source?.accountId)
   };
 }
 
@@ -130,20 +129,19 @@ function classificationTone(key) {
   return "neutral";
 }
 
-function baseRow(user = {}) {
-  return {
-    id: idOf(user) || null,
-    username: user?.username ?? "",
-    fullName: user?.fullName ?? user?.full_name ?? "",
-    ...profileFields(user)
-  };
+function indexed(items, getId = idOf) {
+  const entries = new Map();
+  for (const item of safeArray(items)) {
+    const id = getId(item);
+    if (id) entries.set(id, item);
+  }
+  return entries;
 }
 
 function withEnrichment(row, enrichment) {
-  if (!enrichment) return row;
-  const followers = finiteOrNull(enrichment.followers);
-  const following = finiteOrNull(enrichment.following);
-  if (followers == null || following == null) return row;
+  const ratio = calculateFollowRatio(enrichment ?? {});
+  if (!ratio) return row;
+  const { followers, following } = ratio;
   return {
     ...row,
     followerCount: followers,
@@ -154,106 +152,61 @@ function withEnrichment(row, enrichment) {
       fetchedAt: enrichment.fetchedAt ?? null,
       source: enrichment.source ?? "unknown"
     },
-    followRatio: calculateFollowRatio({ followers, following })
+    followRatio: ratio
   };
 }
 
 export function buildAccountRows(run) {
-  const followers = safeArray(run?.relationships?.followers);
-  const following = safeArray(run?.relationships?.following);
-  const followersById = new Map(followers.map(user => [idOf(user), user]).filter(([id]) => id));
-  const followingById = new Map(following.map(user => [idOf(user), user]).filter(([id]) => id));
-  const enrichmentById = new Map(safeArray(run?.enrichments?.profileCounts).map(record => [String(record?.id ?? ""), record]).filter(([id]) => id));
-  const followerIds = new Set(followersById.keys());
-  const followingIds = new Set(followingById.keys());
+  const followers = indexed(run?.relationships?.followers);
+  const following = indexed(run?.relationships?.following);
+  const classified = indexed(run?.classifications, row => idOf(row?.account));
+  const enriched = indexed(run?.enrichments?.profileCounts);
+  const events = observationsByAccount(run, id => !classified.has(id));
+  const ids = new Set([...classified.keys(), ...following.keys(), ...followers.keys(), ...events.keys()]);
+  ids.delete(String(run?.source?.accountId ?? ""));
   const rows = [];
 
-  for (const classification of safeArray(run?.classifications)) {
-    const id = String(classification?.account?.id ?? "");
-    const sourceUser = followersById.get(id) ?? classification?.account ?? {};
-    rows.push({
-      ...baseRow({ ...sourceUser, ...classification?.account }),
-      relationship: classification?.relationship ?? {
-        followsYou: true,
-        youFollow: false,
-        mutual: false
-      },
-      observed: classification?.observed ?? null,
-      confidence: classification?.confidence ?? null,
-      key: classification?.key ?? "unknown",
-      label: classification?.label ?? "Unknown",
-      tone: classificationTone(classification?.key),
-      source: "follower_classification"
-    });
-  }
+  for (const id of ids) {
+    const classification = classified.get(id);
+    const follower = followers.get(id);
+    const followed = following.get(id);
+    const event = events.get(id);
+    const followsYou = Boolean(follower || classification);
+    const youFollow = Boolean(followed || classification?.relationship?.youFollow);
+    const mutual = followsYou && youFollow;
+    const [key, label] = classification ? [classification.key, classification.label]
+      : mutual ? ["mutual", "Mutual"]
+      : youFollow ? ["not_following_back", "Not following you back"]
+      : followsYou ? ["follower_only", "You do not follow"]
+      : ["other_engager", "Other engager"];
 
-  for (const user of following) {
-    const id = idOf(user);
-    if (!id || followerIds.has(id)) continue;
-    rows.push({
-      ...baseRow(user),
-      relationship: {
-        followsYou: false,
-        youFollow: true,
-        mutual: false
-      },
-      observed: null,
-      confidence: null,
-      key: "not_following_back",
-      label: "Not following you back",
-      tone: classificationTone("not_following_back"),
-      source: "relationship"
-    });
+    // Keep both counts from the same snapshot. A missing count never gives
+    // us a zero denominator for the ratio.
+    const users = [followed, follower, classification?.account].filter(Boolean);
+    const profiles = users.map(profileFields);
+    const counts = profiles.find(p => p.followerCount != null && p.followingCount != null) ?? profiles[0];
+    const embedded = { followers: counts?.followerCount, following: counts?.followingCount, source: "relationship" };
+    const record = enriched.get(id);
+    const observed = classification?.observed ?? (event
+      ? classifyFollowerObservation({ ...event, totalPosts: safeArray(run?.posts).length }).observed
+      : null);
+    rows.push(withEnrichment({
+      id,
+      username: users.find(user => user.username)?.username || event?.username || "",
+      fullName: users.map(user => user.fullName || user.full_name).find(Boolean) || "",
+      profilePicture: profiles.find(p => p.profilePicture)?.profilePicture || "",
+      followerCount: counts?.followerCount ?? null,
+      followingCount: counts?.followingCount ?? null,
+      relationship: { followsYou, youFollow, mutual },
+      observed,
+      confidence: classification?.confidence ?? (event ? run?.coverage?.confidence ?? null : null),
+      key,
+      label,
+      tone: classificationTone(key),
+      source: classification ? "follower_classification" : followsYou || youFollow ? "relationship" : "observation"
+    }, record && calculateFollowRatio(record) ? record : embedded));
   }
-
-  const classifiedIds = new Set(rows.map(row => String(row.id ?? "")).filter(Boolean));
-  for (const user of followers) {
-    const id = idOf(user);
-    if (!id || classifiedIds.has(id) || followingIds.has(id)) continue;
-    rows.push({
-      ...baseRow(user),
-      relationship: {
-        followsYou: true,
-        youFollow: false,
-        mutual: false
-      },
-      observed: null,
-      confidence: null,
-      key: "follower_only",
-      label: "You do not follow",
-      tone: classificationTone("follower_only"),
-      source: "relationship"
-    });
-  }
-
-  const knownIds = new Set([...followerIds, ...followingIds]);
-  const otherEngagers = new Map();
-  for (const observation of [
-    ...safeArray(run?.observations?.likes),
-    ...safeArray(run?.observations?.comments)
-  ]) {
-    const id = String(observation?.userId ?? "");
-    if (!id || knownIds.has(id)) continue;
-    if (!otherEngagers.has(id)) {
-      otherEngagers.set(id, {
-        ...baseRow({ id, username: observation?.username ?? "" }),
-        relationship: {
-          followsYou: false,
-          youFollow: false,
-          mutual: false
-        },
-        observed: null,
-        confidence: null,
-        key: "other_engager",
-        label: "Other engager",
-        tone: classificationTone("other_engager"),
-        source: "observation"
-      });
-    }
-  }
-  rows.push(...otherEngagers.values());
-
-  return rows.map(row => withEnrichment(row, enrichmentById.get(String(row.id ?? ""))));
+  return rows;
 }
 
 export function filterAccountRows(rows, {
@@ -261,11 +214,17 @@ export function filterAccountRows(rows, {
   keys = null,
   mutualOnly = false
 } = {}) {
-  const normalizedQuery = String(query).trim().toLowerCase();
+  const normalizedQuery = String(query).trim().replace(/^@/, "").toLowerCase();
   const allowed = Array.isArray(keys) && keys.length ? new Set(keys) : null;
 
   return safeArray(rows).filter(row => {
-    if (allowed && !allowed.has(row.key)) return false;
+    if (allowed && !allowed.has(row.key)) {
+      const followerOnly = row?.relationship?.followsYou && !row?.relationship?.youFollow;
+      const otherEngager = !row?.relationship?.followsYou && row?.observed?.postsEngaged > 0;
+      if (!(allowed.has("follower_only") && followerOnly) &&
+          !(allowed.has("mutual") && row?.relationship?.mutual) &&
+          !(allowed.has("other_engager") && otherEngager)) return false;
+    }
     if (mutualOnly && !row?.relationship?.mutual) return false;
     if (!normalizedQuery) return true;
     return String(row?.username ?? "").toLowerCase().includes(normalizedQuery) ||

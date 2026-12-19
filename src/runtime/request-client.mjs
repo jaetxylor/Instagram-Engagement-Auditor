@@ -25,6 +25,15 @@ function abortError(reason = "Aborted") {
   return error;
 }
 
+export function throwIfAborted(signal) {
+  if (!signal?.aborted) return;
+  throw signal.reason?.name === "AbortError" ? signal.reason : abortError(signal.reason);
+}
+
+export function isTerminalError(error) {
+  return error?.terminal === true || error?.name === "AbortError" || error?.name === "SessionError";
+}
+
 function retryAfterMs(response) {
   const value = response?.headers?.get?.("retry-after");
   if (!value) return null;
@@ -79,7 +88,7 @@ export class AdaptiveRequestClient {
   }
 
   async wait(ms, signal) {
-    if (signal?.aborted) throw signal.reason ?? abortError();
+    throwIfAborted(signal);
     if (ms <= 0) return;
     if (!signal) {
       await this.sleep(ms);
@@ -88,7 +97,11 @@ export class AdaptiveRequestClient {
 
     await new Promise((resolve, reject) => {
       let settled = false;
-      const cleanup = () => signal.removeEventListener("abort", onAbort);
+      let timer;
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+      };
       const finish = fn => value => {
         if (settled) return;
         settled = true;
@@ -97,13 +110,14 @@ export class AdaptiveRequestClient {
       };
       const onResolve = finish(resolve);
       const onReject = finish(reject);
-      const onAbort = () => onReject(signal.reason ?? abortError());
+      const onAbort = () => onReject(abortError(signal.reason));
 
       signal.addEventListener("abort", onAbort, { once: true });
-      Promise.resolve(this.sleep(ms)).then(onResolve, onReject);
+      if (this.sleep === defaultSleep) timer = setTimeout(onResolve, ms);
+      else Promise.resolve().then(() => this.sleep(ms)).then(onResolve, onReject);
     });
 
-    if (signal.aborted) throw signal.reason ?? abortError();
+    throwIfAborted(signal);
   }
 
   async pace(signal) {
@@ -128,6 +142,8 @@ export class AdaptiveRequestClient {
     mode = "cors",
     body = undefined,
     signal = null,
+    beforeAttempt = null,
+    inspectResponse = null,
     retries = this.maxRetries,
     timeoutMs = this.timeoutMs
   } = {}) {
@@ -136,7 +152,9 @@ export class AdaptiveRequestClient {
 
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       await this.pace(signal);
-      if (signal?.aborted) throw signal.reason ?? abortError();
+      throwIfAborted(signal);
+      // Revalidate the session after every delay, including retry backoffs.
+      beforeAttempt?.();
 
       const controller = new AbortController();
       let timeout = null;
@@ -155,7 +173,8 @@ export class AdaptiveRequestClient {
       try {
         this.requests += 1;
         this.emit("request", { url: String(url), attempt: attempt + 1 });
-        const response = await this.fetchImpl(url, {
+        const fetchImpl = this.fetchImpl;
+        const response = await fetchImpl(url, {
           method,
           headers,
           credentials,
@@ -163,7 +182,9 @@ export class AdaptiveRequestClient {
           body,
           signal: controller.signal
         });
+        throwIfAborted(controller.signal);
         const text = await response.text();
+        throwIfAborted(controller.signal);
         let data = {};
 
         if (text) {
@@ -174,6 +195,7 @@ export class AdaptiveRequestClient {
           }
         }
 
+        inspectResponse?.(data, response.status);
         if (response.ok) {
           this.consecutiveFailures = Math.max(0, this.consecutiveFailures - 1);
           this.emit("success", { url: String(url), status: response.status });
@@ -202,9 +224,9 @@ export class AdaptiveRequestClient {
         this.emit("retry", { url: String(url), status: response.status, delay, attempt: attempt + 1 });
         await this.wait(delay, signal);
       } catch (error) {
+        throwIfAborted(signal);
         if (controller.signal.aborted) {
-          if (signal?.aborted) throw signal.reason ?? abortError();
-          lastError = controller.signal.reason ?? error;
+          lastError = new Error(`Request timed out after ${timeoutMs}ms`);
           if (attempt >= maxAttempts - 1) throw lastError;
           this.retries += 1;
           this.consecutiveFailures += 1;
@@ -214,7 +236,7 @@ export class AdaptiveRequestClient {
           continue;
         }
 
-        if (error instanceof HttpRequestError) throw error;
+        if (error instanceof HttpRequestError || isTerminalError(error)) throw error;
         lastError = error;
         this.consecutiveFailures += 1;
 

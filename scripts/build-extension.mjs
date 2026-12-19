@@ -1,6 +1,7 @@
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeExtensionIcons } from "./lib/extension-icons.mjs";
 import { bundleEntry } from "./lib/bundle.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -10,6 +11,7 @@ const ENTRY = path.join(ROOT, "src/extension/content-entry.mjs");
 const CONTENT_OUT = path.join(OUT_DIR, "content.js");
 
 try {
+  await rm(OUT_DIR, { recursive: true, force: true });
   await mkdir(OUT_DIR, { recursive: true });
 
   for (const filename of ["manifest.json", "popup.html", "popup.css", "popup.js"]) {
@@ -18,8 +20,10 @@ try {
 
   const manifestPath = path.join(OUT_DIR, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-  manifest.version = "4.0.0";
-  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  await writeExtensionIcons(OUT_DIR, manifest);
+  for (const filename of ["index.html", "dashboard.css", "dashboard.mjs", "report.mjs", "LICENSE", "NOTICE"]) {
+    await copyFile(path.join(ROOT, filename), path.join(OUT_DIR, filename));
+  }
 
   const result = await bundleEntry({
     root: ROOT,

@@ -66,3 +66,16 @@ test("JSON export wraps the versioned audit without mutating it", () => {
   assert.equal(parsed.audit.id, "audit-1");
   assert.equal(parsed.audit.enrichments.profileCounts[0].following, 250);
 });
+
+test("account text cannot be interpreted as a spreadsheet formula and numeric deltas remain signed", () => {
+  for (const text of ["=1+1", "+123", "-456", "@SUM(A1)", "  =A1", "\t=1"]) {
+    assert.equal(csvEscape(text), "'" + text);
+  }
+  assert.equal(csvEscape(-10), "-10");
+  const csv = accountRowsToCsv([{
+    fullName: "=1+1", observed: { likedPosts: 1, commentedPosts: 2, last: "2026-12-20" }
+  }]);
+  assert.match(csv, /liked_posts,commented_posts,last_observed_post/);
+  assert.match(csv, /'=1\+1/);
+  assert.match(csv, /,1,2,2026-12-20$/);
+});

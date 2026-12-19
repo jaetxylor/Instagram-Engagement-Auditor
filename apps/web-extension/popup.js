@@ -1,152 +1,83 @@
 (() => {
   "use strict";
+  const api = globalThis.browser ?? globalThis.chrome;
+  const el = id => document.getElementById(id);
+  const launch = el("launch");
+  const close = el("close");
+  const openInstagram = el("open-instagram");
+  let tabId;
 
-  const api = globalThis.browser ?? globalThis.chrome ?? null;
-  const MESSAGE = Object.freeze({
-    launch: "iga_v4_launch",
-    close: "iga_v4_close",
-    status: "iga_v4_status"
-  });
-
-  const statusCard = document.getElementById("status-card");
-  const statusTitle = document.getElementById("status-title");
-  const statusCopy = document.getElementById("status-copy");
-  const launchButton = document.getElementById("launch");
-  const closeButton = document.getElementById("close");
-  const openInstagramButton = document.getElementById("open-instagram");
-
-  let activeTab = null;
-
-  function setStatus(tone, title, copy) {
-    statusCard.className = `status-card ${tone ?? ""}`.trim();
-    statusTitle.textContent = title;
-    statusCopy.textContent = copy;
-  }
-
-  function isInstagramUrl(url) {
-    try {
-      const hostname = new URL(url).hostname;
-      return /(^|\.)instagram\.com$/i.test(hostname);
-    } catch {
-      return false;
-    }
-  }
-
-  function promisifyChrome(fn, context, ...args) {
-    try {
-      const result = fn.call(context, ...args);
-      if (result?.then) return result;
-    } catch (error) {
-      return Promise.reject(error);
-    }
+  // Safari uses Promises. Invoke callback-style Chrome APIs only once.
+  function tabs(method, ...args) {
+    if (globalThis.browser) return api.tabs[method](...args);
     return new Promise((resolve, reject) => {
-      try {
-        fn.call(context, ...args, value => {
-          const lastError = globalThis.chrome?.runtime?.lastError;
-          if (lastError) reject(new Error(lastError.message));
-          else resolve(value);
-        });
-      } catch (error) {
-        reject(error);
-      }
+      api.tabs[method](...args, value => {
+        const error = api.runtime.lastError;
+        if (error) reject(new Error(error.message));
+        else resolve(value);
+      });
     });
   }
 
-  async function queryActiveTab() {
-    if (!api?.tabs?.query) throw new Error("This browser does not expose the WebExtension tabs API.");
-    const tabs = await promisifyChrome(api.tabs.query, api.tabs, { active: true, currentWindow: true });
-    return Array.isArray(tabs) ? tabs[0] ?? null : null;
+  function status(title, copy) {
+    el("status-title").textContent = title;
+    el("status-copy").textContent = copy;
   }
 
-  async function sendMessage(type) {
-    if (!activeTab?.id || !api?.tabs?.sendMessage) throw new Error("No active Instagram tab is available.");
-    return promisifyChrome(api.tabs.sendMessage, api.tabs, activeTab.id, { type });
-  }
-
-  async function createInstagramTab() {
-    if (!api?.tabs?.create) {
-      location.href = "https://www.instagram.com/";
-      return;
-    }
-    await promisifyChrome(api.tabs.create, api.tabs, { url: "https://www.instagram.com/" });
-    globalThis.close?.();
-  }
-
-  function reflectStatus(response) {
-    if (!response?.ok) {
-      setStatus("error", "Could not reach the auditor", response?.error || "Refresh the Instagram tab and try again.");
-      launchButton.disabled = false;
-      closeButton.hidden = true;
-      return;
-    }
-
-    if (response.open) {
-      setStatus("ready", "Auditor is open", "Return to Instagram to continue your audit.");
-      launchButton.disabled = false;
-      launchButton.querySelector("span").textContent = "Reopen Engagement Auditor";
-      closeButton.hidden = false;
-    } else {
-      setStatus("ready", "Instagram is ready", "Tap below to open the V4 auditor on this tab.");
-      launchButton.disabled = false;
-      launchButton.querySelector("span").textContent = "Run Engagement Audit";
-      closeButton.hidden = true;
+  async function message(action) {
+    launch.disabled = close.disabled = true;
+    try {
+      const result = await tabs("sendMessage", tabId, { type: "iga_v4_" + action });
+      if (!result?.ok || (action === "launch" && !result.open)) {
+        status("Could not open the auditor", result?.error || "Refresh Instagram, then try again.");
+        return;
+      }
+      close.hidden = !result.open;
+      launch.textContent = result.open ? "Return to audit" : "Run Engagement Audit";
+      if (result.open) {
+        status("Auditor is open", "Return to your scan. Closing the auditor stops any active scan.");
+        if (action === "launch") globalThis.close?.();
+      } else {
+        status("Instagram is ready", "Choose what to scan and keep this tab visible while the audit runs.");
+      }
+    } catch {
+      status("Allow access to Instagram", "Allow this extension on Instagram in Safari, reload the tab and try again.");
+    } finally {
+      launch.disabled = close.disabled = false;
     }
   }
 
   async function initialize() {
-    if (!api) {
-      setStatus("error", "Extension API unavailable", "This build must run as a Safari, Chrome, or Edge web extension.");
-      return;
-    }
-
     try {
-      activeTab = await queryActiveTab();
-      if (!activeTab || !isInstagramUrl(activeTab.url ?? "")) {
-        setStatus("warn", "Open Instagram first", "Open instagram.com in this browser, log in, then tap the extension again.");
-        launchButton.disabled = true;
-        openInstagramButton.hidden = false;
-        closeButton.hidden = true;
+      const [tab] = await tabs("query", { active: true, currentWindow: true });
+      if (!Number.isInteger(tab?.id) || !/^https:\/\/(?:(?:www|m)\.)?instagram\.com(?:\/|$)/i.test(tab.url ?? "")) {
+        launch.hidden = true;
+        openInstagram.hidden = false;
+        status("Open Instagram first", "Sign in on instagram.com in this browser, allow website access and tap the extension again.");
         return;
       }
-
-      openInstagramButton.hidden = true;
-      try {
-        reflectStatus(await sendMessage(MESSAGE.status));
-      } catch {
-        setStatus("warn", "Refresh Instagram once", "The extension was enabled after this tab loaded. Refresh the Instagram page, then try again.");
-        launchButton.disabled = false;
-      }
-    } catch (error) {
-      setStatus("error", "Could not inspect this tab", error?.message ?? String(error));
+      tabId = tab.id;
+      await message("status");
+    } catch {
+      status("Could not read this tab", "Open Instagram in a normal browser tab and allow website access for this extension.");
+      launch.hidden = true;
+      openInstagram.hidden = false;
     }
   }
 
-  launchButton.addEventListener("click", async () => {
-    launchButton.disabled = true;
-    setStatus("", "Opening auditor…", "The interface will appear over Instagram.");
+  async function openTab(reports) {
     try {
-      reflectStatus(await sendMessage(MESSAGE.launch));
-      globalThis.setTimeout(() => globalThis.close?.(), 350);
-    } catch (error) {
-      setStatus("error", "Could not open the auditor", `${error?.message ?? error}. Refresh Instagram and try again.`);
-      launchButton.disabled = false;
+      const url = reports ? api.runtime.getURL("index.html") : "https://www.instagram.com/";
+      await tabs("create", { url });
+      globalThis.close?.();
+    } catch {
+      status("Could not open a new tab", "Try again in a normal Safari window.");
     }
-  });
+  }
 
-  closeButton.addEventListener("click", async () => {
-    closeButton.disabled = true;
-    try {
-      reflectStatus(await sendMessage(MESSAGE.close));
-    } catch (error) {
-      setStatus("error", "Could not close the auditor", error?.message ?? String(error));
-    } finally {
-      closeButton.disabled = false;
-    }
-  });
-
-  openInstagramButton.addEventListener("click", () => {
-    createInstagramTab().catch(error => setStatus("error", "Could not open Instagram", error?.message ?? String(error)));
-  });
-
+  launch.addEventListener("click", () => message("launch"));
+  close.addEventListener("click", () => message("close"));
+  openInstagram.addEventListener("click", () => openTab(false));
+  el("reports").addEventListener("click", () => openTab(true));
   initialize();
 })();

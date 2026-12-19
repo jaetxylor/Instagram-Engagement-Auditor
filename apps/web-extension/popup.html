@@ -5,48 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Engagement Auditor</title>
   <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
 </head>
 <body>
-  <main class="panel">
-    <header class="brand">
-      <div class="mark" aria-hidden="true">EA</div>
-      <div>
-        <strong>Engagement Auditor</strong>
-        <span>V4 mobile client</span>
-      </div>
-    </header>
-
-    <section class="status-card" id="status-card" aria-live="polite">
-      <span class="status-dot" id="status-dot"></span>
-      <div>
-        <strong id="status-title">Checking Instagram…</strong>
-        <p id="status-copy">Make sure Instagram is open and you are logged in.</p>
-      </div>
+  <header><img src="icons/icon-96.png" alt="" width="40" height="40"><div><h1>Engagement Auditor</h1><small>For Instagram · 4.0</small></div></header>
+  <main>
+    <section id="status-card" role="status" aria-live="polite">
+      <h2 id="status-title">Checking this tab…</h2>
+      <p id="status-copy">Stay on Instagram while scanning.</p>
     </section>
-
-    <button class="primary" id="launch" type="button" disabled>
-      <span>Run Engagement Audit</span>
-      <small>Opens the V4 auditor on this Instagram tab</small>
-    </button>
-
-    <button class="secondary" id="close" type="button" hidden>
-      Close auditor
-    </button>
-
-    <button class="secondary" id="open-instagram" type="button" hidden>
-      Open Instagram
-    </button>
-
+    <button id="launch" disabled>Run Engagement Audit</button>
+    <button id="open-instagram" hidden>Open Instagram</button>
+    <button id="reports" class="secondary">Open saved reports</button>
+    <button id="close" class="secondary" hidden>Close auditor</button>
     <details>
-      <summary>Privacy & safety</summary>
-      <p>The extension is read-only. Audit processing stays in your browser session and does not automate follows, unfollows, likes, comments, or DMs.</p>
+      <summary>Privacy &amp; safety</summary>
+      <p>Scans read data through your signed-in Instagram tab. No automated follows, likes or messages. Progress and cached counts can remain in site storage. Exported files may contain private usernames. Share them only with people you trust.</p>
     </details>
-
-    <footer>
-      <span>Created by @jaetxylor</span>
-      <span>Independent · not affiliated with Meta</span>
-    </footer>
   </main>
-  <script src="popup.js"></script>
 </body>
 </html>

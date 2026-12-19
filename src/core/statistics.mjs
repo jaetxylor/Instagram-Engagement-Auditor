@@ -2,6 +2,12 @@ export function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
+// API counts can be decimal strings. Missing, blank and hidden values are not zero.
+export function countOrNull(value) {
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) value = Number(value);
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
 export function finiteNumbers(values) {
   return Array.from(values ?? []).filter(Number.isFinite);
 }

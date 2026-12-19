@@ -1,3 +1,5 @@
+import { clamp, countOrNull } from "./statistics.mjs";
+
 export const AUDIT_SCHEMA_VERSION = 1;
 
 export const AUDIT_STATUSES = Object.freeze([
@@ -30,6 +32,22 @@ function isoNow() {
 function cloneSerializable(value) {
   if (value == null) return value;
   return JSON.parse(JSON.stringify(value));
+}
+
+function settingNumber(value, fallback) {
+  if (typeof value === "string" && value.trim()) value = Number(value);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+export function normalizeAuditSettings(configuration = {}) {
+  const settings = { ...configuration };
+  settings.postLimit = countOrNull(settings.postLimit) ?? 12;
+  settings.lowParticipationPercent = clamp(settingNumber(settings.lowParticipationPercent, 10), 0, 100);
+  settings.lowEngagedPosts = clamp(Math.floor(settingNumber(settings.lowEngagedPosts, 1)), 0, Number.MAX_SAFE_INTEGER);
+  settings.likes = settings.likes !== false;
+  settings.comments = settings.comments !== false;
+  if (settings.refreshPostCounts != null) settings.refreshPostCounts = settings.refreshPostCounts !== false;
+  return settings;
 }
 
 export function createAuditRun({
@@ -144,7 +162,7 @@ export function updateAuditProgress(run, {
       phase,
       completedItems: Math.max(0, Number(completedItems) || 0),
       completedItemIds: [...new Set(Array.from(completedItemIds ?? []).map(String))],
-      totalItems: Number.isFinite(Number(totalItems)) ? Math.max(0, Number(totalItems)) : null,
+      totalItems: countOrNull(totalItems),
       percent: Math.min(100, Math.max(0, Number(percent) || 0)),
       message: String(message ?? "")
     },

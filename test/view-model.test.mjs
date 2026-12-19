@@ -136,3 +136,50 @@ test("incomplete audits expose resumability in the product view model", () => {
   assert.equal(overview.progress.completedItems, 1);
   assert.equal(overview.progress.percent, 65);
 });
+
+test("nonfollowers retain observations and ratios while owners stay out of external engagers", () => {
+  const run = sampleRun();
+  run.posts[0].timestamp = 1700000000;
+  run.posts[1].timestamp = 1600000000;
+  Object.assign(run.relationships.following[1], { followerCount: 0, followingCount: 2 });
+  run.observations.likes.push({ postId: "p1", userId: "u3" });
+  run.observations.comments.push(
+    { postId: "p1", userId: "owner" },
+    { postId: "p1", userId: "u3" },
+    { postId: "p1", userId: "u3" },
+    { postId: "p2", userId: "u4" }
+  );
+
+  const rows = buildAccountRows(run);
+  assert.equal(rows.length, 4);
+  assert.equal(rows.some(row => row.id === "owner"), false);
+  const visitor = rows.find(row => row.id === "u3");
+  assert.equal(visitor.key, "not_following_back");
+  assert.equal(visitor.observed.likes, 1);
+  assert.equal(visitor.observed.comments, 2);
+  assert.equal(visitor.observed.postsEngaged, 1);
+  assert.equal(visitor.observed.participationPercent, 50);
+  assert.equal(visitor.observed.weightedScore, 4);
+  assert.equal(visitor.followRatio.moreFollowingThanFollowers, true);
+  const outsider = rows.find(row => row.id === "u4");
+  assert.equal(outsider.observed.last, "2023-11-14T22:13:20.000Z");
+  assert.equal(outsider.observed.postsEngaged, 2);
+  assert.deepEqual(filterAccountRows(rows, { keys: ["other_engager"] }).map(row => row.id), ["u3", "u4"]);
+  assert.deepEqual(filterAccountRows(rows, { keys: ["follower_only"], query: "@INactive" }).map(row => row.id), ["u2"]);
+});
+
+test("unknown counts and totals stay null, early checkpoints remain resumable", () => {
+  const run = sampleRun();
+  run.enrichments = { profileCounts: [{ id: "u1", followers: null, following: 9 }] };
+  run.relationships.followers[0].followerCount = null;
+  run.relationships.followers[0].followingCount = 9;
+  run.status = "paused";
+  run.progress = { phase: "followers", totalItems: null, completedItemIds: [] };
+  const overview = buildAuditOverview(run);
+  assert.equal(overview.progress.totalItems, null);
+  assert.equal(overview.canResume, true);
+  assert.equal(overview.enrichments.moreFollowingThanFollowers, 0);
+  const row = buildAccountRows(run).find(row => row.id === "u1");
+  assert.equal(row.followerCount, null);
+  assert.equal(row.followRatio, undefined);
+});

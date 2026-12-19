@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createAuditRun, updateAuditProgress } from "../src/core/audit-schema.mjs";
-import { MemoryCheckpointStore } from "../src/storage/checkpoint-store.mjs";
+import { createCheckpointStore, IndexedDbCheckpointStore, MemoryCheckpointStore } from "../src/storage/checkpoint-store.mjs";
 
 test("memory checkpoint store saves and restores audit runs", async () => {
   const store = new MemoryCheckpointStore();
@@ -68,4 +68,61 @@ test("delete and clear remove checkpoints", async () => {
 
   await store.clear();
   assert.equal((await store.list()).length, 0);
+});
+
+test("IndexedDB scans newest first and stops at the first match for this account, source and status", async () => {
+  const store = new IndexedDbCheckpointStore({ indexedDB: {} });
+  const rows = [
+    { id: 5, source: { accountId: "other", type: "browser" }, status: "paused" },
+    { id: 4, source: { accountId: "user", type: "browser" }, status: "complete" },
+    { id: 3, source: { accountId: "user", type: "api" }, status: "paused" },
+    { id: 2, source: { accountId: "user", type: "browser" }, status: "paused" },
+    { id: 1, source: { accountId: "user", type: "browser" }, status: "paused" }
+  ];
+  let read = 0;
+  store.open = async () => ({
+    transaction(name, mode) {
+      assert.equal(mode, "readonly");
+      const tx = {
+        objectStore() { return tx; },
+        index(key) { assert.equal(key, "updatedAt"); return tx; },
+        openCursor(query, direction) {
+          assert.equal(query, null);
+          assert.equal(direction, "prev");
+          const request = {};
+          const next = () => {
+            let continued = false;
+            request.result = read < rows.length ? {
+              value: rows[read++],
+              continue() { continued = true; queueMicrotask(next); }
+            } : null;
+            request.onsuccess();
+            if (!continued) tx.oncomplete();
+          };
+          queueMicrotask(next);
+          return request;
+        }
+      };
+      return tx;
+    }
+  });
+  const result = await store.getLatest({ accountId: "user", sourceType: "browser", statuses: ["paused"] });
+  assert.equal(result.id, 2);
+  assert.equal(read, 4);
+  read = 0;
+  assert.equal(await store.getLatest({ accountId: "missing" }), null);
+  assert.equal(read, 5);
+});
+
+test("quota errors preserve the active checkpoint and validation errors still surface", async () => {
+  const store = createCheckpointStore({
+    indexedDB: { open() { throw new DOMException("Storage full", "QuotaExceededError"); } }
+  });
+  const audit = createAuditRun({ id: "memory" });
+  await assert.rejects(store.save({}), /invalid audit/);
+  assert.equal(store.persistenceWarning, null);
+  await store.save(audit);
+  assert.deepEqual(await store.get("memory"), audit);
+  assert.match(store.persistenceWarning, /only in this tab/);
+  await assert.rejects(store.clear(), /Storage full/);
 });

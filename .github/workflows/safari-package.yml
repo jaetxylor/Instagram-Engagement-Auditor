@@ -8,6 +8,9 @@ on:
       - "src/**"
       - "scripts/**"
       - "package.json"
+      - "index.html"
+      - "dashboard.*"
+      - "report.mjs"
   workflow_dispatch:
 
 permissions:
@@ -16,6 +19,7 @@ permissions:
 jobs:
   package-safari-ios:
     runs-on: macos-26
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -50,7 +54,7 @@ jobs:
             --no-prompt \
             --force \
             --app-name "Engagement Auditor" \
-            --bundle-identifier "com.jaetxylor.engagementauditor.dev" \
+            --bundle-identifier "com.jaetxylor.engagementauditor" \
             --project-location "$PWD/build/safari" \
             "$PWD/dist/web-extension" 2>&1 | tee build/safari-packager.log
 
@@ -61,7 +65,7 @@ jobs:
             echo "Generated project.pbxproj was not found." >&2
             exit 1
           fi
-          node scripts/fix-safari-project.mjs "$PBXPROJ" com.jaetxylor.engagementauditor.dev
+          node scripts/fix-safari-project.mjs "$PBXPROJ" com.jaetxylor.engagementauditor
           echo "--- Product bundle identifiers after normalization ---"
           grep -n 'PRODUCT_BUNDLE_IDENTIFIER' "$PBXPROJ"
 
@@ -95,6 +99,29 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build 2>&1 | tee build/ios-simulator-build.log
 
+      - name: Compile unsigned Release for iPhone and iPad
+        run: |
+          set -o pipefail
+          PROJECT="$(find build/safari -name '*.xcodeproj' -print -quit)"
+          xcodebuild \
+            -project "$PROJECT" \
+            -scheme "Engagement Auditor" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build/ios-release-build.log
+
+      - name: Test bundled scanner with XCUITest on iPhone and iPad
+        timeout-minutes: 21
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -o pipefail
+          command -v xcodegen || brew install xcodegen
+          node --check scripts/simulator/audit.js
+          python3 scripts/simulator/run.py 2>&1 | tee build/ios-ui-tests.log
+
       - name: Upload unsigned Safari packaging artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -104,5 +131,8 @@ jobs:
             build/safari/
             build/safari-packager.log
             build/ios-simulator-build.log
+            build/ios-release-build.log
+            build/ios-ui-tests.log
+            build/simulator-results/
           if-no-files-found: warn
           retention-days: 14

@@ -106,3 +106,46 @@ test("request client retries transient server errors", async () => {
   assert.equal(attempts, 3);
   assert.equal(client.getDiagnostics().retries, 2);
 });
+
+test("pacing, cooldown and retry waits are promptly cancellable", async () => {
+  for (const stage of ["pace", "cooldown", "retry"]) {
+    const controller = new AbortController();
+    let calls = 0;
+    const client = new AdaptiveRequestClient({
+      fetchImpl: async () => { calls++; return response(stage === "retry" ? 503 : 200, {}); },
+      minDelayMs: stage === "cooldown" ? 0 : 60000,
+      maxDelayMs: stage === "cooldown" ? 0 : 60000,
+      cooldownEvery: 1,
+      onEvent(event) {
+        if (event.type === stage) queueMicrotask(() => controller.abort("Pause"));
+      }
+    });
+    if (stage !== "retry") await client.requestJson("/first");
+    await assert.rejects(client.requestJson("/test", { signal: controller.signal }), { name: "AbortError" });
+    assert.equal(calls, 1);
+  }
+});
+
+test("an aborted response cannot be returned or retried, even if an adapter ignores the signal", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const client = new AdaptiveRequestClient({
+    fetchImpl: async () => {
+      calls++;
+      return { ok: true, text: async () => { controller.abort(); return "{}"; } };
+    }
+  });
+  await assert.rejects(client.requestJson("/test", { signal: controller.signal }), { name: "AbortError" });
+  assert.equal(calls, 1);
+  assert.equal(client.getDiagnostics().retries, 0);
+});
+
+test("timeouts remain distinguishable from user cancellation", async () => {
+  const client = new AdaptiveRequestClient({
+    fetchImpl: async (_url, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }),
+    timeoutMs: 5, maxRetries: 0
+  });
+  await assert.rejects(client.requestJson("/slow"), { name: "Error", message: /timed out/ });
+});

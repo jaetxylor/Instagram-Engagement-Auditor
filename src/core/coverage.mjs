@@ -1,4 +1,4 @@
-import { average, clamp } from "./statistics.mjs";
+import { average, clamp, countOrNull } from "./statistics.mjs";
 
 export const DEFAULT_CONFIDENCE_THRESHOLDS = Object.freeze({
   highOverall: 95,
@@ -9,18 +9,15 @@ export const DEFAULT_CONFIDENCE_THRESHOLDS = Object.freeze({
 });
 
 export function makeCoverageUnit({ expected, returned, known = true, modality = "unknown" } = {}) {
-  const expectedNumber = Number(expected);
-  const returnedNumber = Number(returned);
-  const hasExpected = Number.isFinite(expectedNumber) && expectedNumber >= 0;
-  const hasReturned = Number.isFinite(returnedNumber) && returnedNumber >= 0;
-  const evaluable = Boolean(known && hasExpected && hasReturned);
+  const expectedNumber = countOrNull(expected);
+  const returnedNumber = countOrNull(returned);
 
-  if (!evaluable) {
+  if (!known || expectedNumber == null || returnedNumber == null) {
     return {
       modality,
       known: false,
-      expected: hasExpected ? expectedNumber : null,
-      returned: hasReturned ? returnedNumber : 0,
+      expected: expectedNumber,
+      returned: returnedNumber,
       matched: null,
       missing: null,
       percent: null
@@ -45,8 +42,7 @@ export function makeCoverageUnit({ expected, returned, known = true, modality = 
 
 export function combinePostCoverage(modalities = {}) {
   const entries = Object.entries(modalities)
-    .map(([name, value]) => value ? { name, ...value } : null)
-    .filter(Boolean);
+    .map(([name, value]) => ({ name, ...(value ?? makeCoverageUnit({ modality: name })) }));
   const evaluable = entries.filter(entry => entry.known && Number.isFinite(entry.percent));
 
   return {
@@ -64,30 +60,24 @@ export function confidenceFromCoverage(summary, thresholds = DEFAULT_CONFIDENCE_
   const overall = summary?.overallPercent;
   const highPostPercent = summary?.highCoveragePostPercent;
   const reasons = [];
+  const modalities = summary?.enabledModalities ?? ["likes", "comments"];
+  const bothChannels = modalities.includes("likes") && modalities.includes("comments");
+  if (!bothChannels) reasons.push("Assessing inactivity requires scanning both likes and comments.");
+  if (summary?.unknownPosts) reasons.push(`${summary.unknownPosts} posts have unknown identity coverage.`);
 
+  let level = "low";
   if (!Number.isFinite(overall) || !Number.isFinite(highPostPercent)) {
-    return {
-      level: "low",
-      percent: Number.isFinite(overall) ? overall : null,
-      reasons: ["Not enough evaluable interaction coverage to make a strong negative claim."]
-    };
+    reasons.push("Too few known interactions to assess inactivity.");
+  } else {
+    reasons.push(`Identity coverage across known counts is ${overall.toFixed(1)}%.`);
+    reasons.push(`${highPostPercent.toFixed(1)}% of all scanned posts meet the high-coverage threshold.`);
+    if (bothChannels && overall >= thresholds.mediumOverall && highPostPercent >= thresholds.mediumPosts) {
+      level = !summary.unknownPosts && overall >= thresholds.highOverall && highPostPercent >= thresholds.highPosts
+        ? "high" : "medium";
+    }
   }
 
-  if (overall >= thresholds.highOverall && highPostPercent >= thresholds.highPosts) {
-    reasons.push(`Overall identity coverage is ${overall.toFixed(1)}%.`);
-    reasons.push(`${highPostPercent.toFixed(1)}% of evaluable posts meet the high-coverage threshold.`);
-    return { level: "high", percent: overall, reasons };
-  }
-
-  if (overall >= thresholds.mediumOverall && highPostPercent >= thresholds.mediumPosts) {
-    reasons.push(`Overall identity coverage is ${overall.toFixed(1)}%.`);
-    reasons.push(`${highPostPercent.toFixed(1)}% of evaluable posts meet the high-coverage threshold.`);
-    return { level: "medium", percent: overall, reasons };
-  }
-
-  reasons.push(`Overall identity coverage is ${overall.toFixed(1)}%.`);
-  reasons.push(`Only ${highPostPercent.toFixed(1)}% of evaluable posts meet the high-coverage threshold.`);
-  return { level: "low", percent: overall, reasons };
+  return { level, percent: Number.isFinite(overall) ? overall : null, reasons };
 }
 
 export function summarizeAuditCoverage(posts, {
@@ -105,7 +95,7 @@ export function summarizeAuditCoverage(posts, {
     const selected = {};
 
     for (const modality of enabledModalities) {
-      if (post?.coverage?.[modality]) selected[modality] = post.coverage[modality];
+      selected[modality] = post?.coverage?.[modality];
     }
 
     const combined = combinePostCoverage(selected);
@@ -120,7 +110,7 @@ export function summarizeAuditCoverage(posts, {
     if (combined.complete && Number.isFinite(combined.percent)) {
       evaluablePosts += 1;
       if (combined.percent >= thresholds.highPostCoverage) highCoveragePosts += 1;
-      if (combined.percent < 99.999) incompletePosts += 1;
+      if (combined.percent < 100) incompletePosts += 1;
     }
 
     return {
@@ -131,14 +121,13 @@ export function summarizeAuditCoverage(posts, {
     };
   });
 
-  const overallPercent = evaluableUnits
-    ? expected === 0 ? 100 : clamp((matched / expected) * 100, 0, 100)
-    : null;
-  const highCoveragePostPercent = evaluablePosts
-    ? (highCoveragePosts / evaluablePosts) * 100
-    : null;
+  // Coverage uses known totals only. Unknown posts still lower confidence.
+  const overallPercent = expected > 0 ? clamp((matched / expected) * 100, 0, 100) : null;
+  const highCoveragePostPercent = diagnostics.length ? (highCoveragePosts / diagnostics.length) * 100 : null;
 
   const summary = {
+    enabledModalities: [...enabledModalities],
+    unknownPosts: diagnostics.length - evaluablePosts,
     expected,
     matched,
     evaluableUnits,

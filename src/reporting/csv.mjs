@@ -1,5 +1,7 @@
 function csvEscape(value) {
-  const text = String(value ?? "");
+  // Preserve numeric deltas while treating account-provided text as literal.
+  let text = String(value ?? "");
+  if (typeof value === "string" && /^\s*[=+@-]/.test(text)) text = "'" + text;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -34,7 +36,10 @@ export function accountRowsToCsv(rows = []) {
     "following_to_followers_ratio",
     "following_minus_followers",
     "more_following_than_followers",
-    "profile_count_source"
+    "profile_count_source",
+    "liked_posts",
+    "commented_posts",
+    "last_observed_post"
   ];
 
   const lines = Array.from(rows ?? []).map(row => {
@@ -65,7 +70,10 @@ export function accountRowsToCsv(rows = []) {
       ratio.followingToFollowers === Infinity ? "Infinity" : Number.isFinite(ratio.followingToFollowers) ? ratio.followingToFollowers : "",
       Number.isFinite(ratio.followingMinusFollowers) ? ratio.followingMinusFollowers : "",
       typeof ratio.moreFollowingThanFollowers === "boolean" ? ratio.moreFollowingThanFollowers : "",
-      counts.source ?? ""
+      counts.source ?? "",
+      Number.isFinite(observed.likedPosts) ? observed.likedPosts : "",
+      Number.isFinite(observed.commentedPosts) ? observed.commentedPosts : "",
+      observed.last ?? ""
     ];
     return values.map(csvEscape).join(",");
   });

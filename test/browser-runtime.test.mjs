@@ -144,3 +144,38 @@ test("completed ratio enrichment is immediately checkpointed into the active aud
   assert.deepEqual(checkpoint.enrichments.profileCounts, run.enrichments.profileCounts);
   assert.equal(checkpoint.enrichments.profileCounts.length, 2);
 });
+
+test("a completed audit can be rescored in place without new requests", async () => {
+  let requests = 0;
+  const connector = defineConnector({
+    id: "rescore", version: "1", sourceType: "browser",
+    capabilities: ["account", "followers", "posts", "like_identities"],
+    methods: {
+      async getAccountContext() { requests++; return { id: "owner" }; },
+      async listFollowers() { requests++; return [{ id: "u1" }]; },
+      async listPosts() { requests++; return [{ id: "p1" }]; },
+      async collectPostEngagement() { requests++; return { likes: [{ id: "u1" }] }; }
+    }
+  });
+  const store = new MemoryCheckpointStore();
+  const runtime = createBrowserAuditRuntime({ connector, checkpointStore: store });
+  const run = await runtime.runAudit({ resume: false });
+  const before = requests;
+  assert.equal(run.classifications[0].key, "low_observed_engagement");
+  const updated = await runtime.reclassifyAudit({ lowEngagedPosts: 0, lowParticipationPercent: 0 });
+  assert.equal(run, updated);
+  assert.equal(run.classifications[0].key, "active");
+  assert.equal(requests, before);
+  assert.deepEqual(await store.get(run.id), run);
+});
+
+test("Safari storage denial keeps scans available in memory and reports the limitation once", async () => {
+  for (const indexedDB of [null, { open() { throw new DOMException("Denied", "SecurityError"); } }]) {
+    const runtime = createBrowserAuditRuntime({ connector: profileConnector(), indexedDB });
+    const run = await runtime.runAudit();
+    assert.equal(run.status, "complete");
+    assert.match(runtime.checkpointStore.persistenceWarning, /only in this tab/);
+    assert.equal(run.diagnostics.warnings.filter(message => /only in this tab/.test(message)).length, 1);
+    assert.deepEqual(await runtime.checkpointStore.get(run.id), run);
+  }
+});

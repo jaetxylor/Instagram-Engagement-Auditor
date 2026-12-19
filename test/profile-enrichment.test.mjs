@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyProfileEnrichmentToRun, enrichProfileCounts } from "../src/product/profile-enrichment.mjs";
+import { applyProfileEnrichmentToRun, enrichProfileCounts, registerProfileEnrichmentCompletionHandler } from "../src/product/profile-enrichment.mjs";
 import { buildAccountRows } from "../src/product/view-model.mjs";
 import { createAuditRun } from "../src/core/audit-schema.mjs";
-import { MemoryProfileCountCache } from "../src/storage/profile-count-cache.mjs";
+import { LocalStorageProfileCountCache, MemoryProfileCountCache } from "../src/storage/profile-count-cache.mjs";
 
 test("profile enrichment reuses embedded counts and only fetches missing profiles", async () => {
   const calls = [];
@@ -95,4 +95,83 @@ test("profile enrichment can be persisted into the versioned audit and rehydrate
   assert.equal(row.profileCounts.followers, 100);
   assert.equal(row.followRatio.followingToFollowers, 2.5);
   assert.equal(row.followRatio.moreFollowingThanFollowers, true);
+});
+
+test("enrichment ignores invalid counts and deduplicates in favor of usable embedded profiles", async () => {
+  const cache = new MemoryProfileCountCache();
+  const calls = [];
+  const connector = {
+    supports: () => true,
+    async getProfileCounts({ id }) {
+      calls.push(id);
+      return { followers: null, following: 20 };
+    }
+  };
+  const result = await enrichProfileCounts({
+    connector, cache,
+    accounts: [
+      { id: "a" }, { id: "a", followerCount: "0", followingCount: "3" },
+      { id: "b", followerCount: " ", followingCount: false }
+    ]
+  });
+  assert.deepEqual(calls, ["b"]);
+  assert.equal(result.summary.embedded, 1);
+  assert.equal(result.summary.failed, 1);
+  assert.equal((await cache.get("a")).followers, 0);
+  assert.equal(await cache.get("b"), null);
+  assert.equal(result.results[1].followRatio, null);
+});
+
+test("paused profiles are cached in one write, never checkpointed as complete, and reused on resume", async () => {
+  const controller = new AbortController();
+  let saved = null, writes = 0, checkpoints = 0;
+  const calls = [];
+  const storage = {
+    getItem: () => saved,
+    setItem(_key, value) { writes++; saved = value; }
+  };
+  const connector = {
+    supports: () => true,
+    async getProfileCounts({ id }) {
+      calls.push(id);
+      return { followers: 10, following: 20 };
+    }
+  };
+  const accounts = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  registerProfileEnrichmentCompletionHandler(connector, () => { checkpoints++; });
+  await assert.rejects(enrichProfileCounts({
+    accounts, connector, cache: new LocalStorageProfileCountCache({ storage }),
+    signal: controller.signal,
+    onProgress({ completed }) { if (completed === 2) controller.abort("Pause"); }
+  }), { name: "AbortError" });
+  assert.equal(writes, 1);
+  assert.equal(checkpoints, 0);
+  const result = await enrichProfileCounts({
+    accounts, connector, cache: new LocalStorageProfileCountCache({ storage })
+  });
+  assert.equal(result.summary.cached, 2);
+  assert.equal(result.summary.completed, 3);
+  assert.equal(checkpoints, 1);
+  assert.deepEqual(calls, ["a", "b", "c"]);
+});
+
+test("a terminal or final-profile cancellation cannot become a successful ratio scan", async () => {
+  for (const cause of ["session", "abort", "progress"]) {
+    const controller = new AbortController();
+    let persisted = false;
+    const connector = {
+      supports: () => true,
+      async getProfileCounts() {
+        if (cause === "session") throw Object.assign(new Error("Session changed"), { terminal: true });
+        if (cause === "abort") controller.abort();
+        return { followers: 10, following: 30 };
+      }
+    };
+    registerProfileEnrichmentCompletionHandler(connector, () => { persisted = true; });
+    await assert.rejects(enrichProfileCounts({
+      connector, accounts: [{ id: "a" }], signal: controller.signal,
+      onProgress() { if (cause === "progress") controller.abort(); }
+    }), cause === "session" ? /Session changed/ : { name: "AbortError" });
+    assert.equal(persisted, false);
+  }
 });

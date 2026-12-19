@@ -1,50 +1,56 @@
 import { createBrowserAuditRuntime } from "./runtime.mjs";
 import { createBrowserAuditorAppV4 } from "../ui/browser-app-v4.mjs";
 
+export const AUDITOR_VERSION = "4.0.0";
+
 export function launchBrowserAuditor({
   runtime = null,
   documentRef = globalThis.document,
   windowRef = globalThis.window,
-  mountTarget = globalThis.document?.documentElement,
+  mountTarget = documentRef?.documentElement,
   runtimeOptions = {}
 } = {}) {
   if (!documentRef || !windowRef || !mountTarget) {
-    throw new Error("Instagram Engagement Auditor V4 requires a browser document.");
+    throw new Error("Engagement Auditor requires a browser document.");
+  }
+  if (windowRef.top !== windowRef || ![
+    "https://instagram.com", "https://www.instagram.com", "https://m.instagram.com"
+  ].includes(windowRef.location?.origin)) {
+    throw new Error("Open Instagram in a signed-in browser tab before launching the auditor.");
   }
 
-  if (!/(^|\.)instagram\.com$/i.test(windowRef.location?.hostname ?? "")) {
-    throw new Error("Open instagram.com while logged in before launching the auditor.");
-  }
+  // A second toolbar tap must never abort the ongoing scan.
+  const previous = windowRef.__IG_ENGAGEMENT_AUDITOR_V4__;
+  if (previous && documentRef.getElementById("ig-engagement-auditor-v4")?.isConnected) return previous;
+  previous?.destroy?.();
 
-  try {
-    windowRef.__IG_ENGAGEMENT_AUDITOR_V4__?.destroy?.();
-  } catch {}
-
-  const resolvedRuntime = runtime ?? createBrowserAuditRuntime({
-    documentRef,
-    indexedDB: windowRef.indexedDB,
-    ...runtimeOptions
-  });
-
+  let indexedDB;
+  try { indexedDB = windowRef.indexedDB ?? null; } catch { indexedDB = null; }
+  const resolvedRuntime = runtime ?? createBrowserAuditRuntime({ documentRef, indexedDB, ...runtimeOptions });
   const app = createBrowserAuditorAppV4({
-    runtime: resolvedRuntime,
-    documentRef,
-    windowRef,
-    mountTarget
+    runtime: resolvedRuntime, documentRef, windowRef, mountTarget,
+    onClose: () => handle.destroy()
   });
-
-  app.mount();
-
+  let destroyed = false;
   const handle = Object.freeze({
-    version: "4.0.0-alpha.1",
+    version: AUDITOR_VERSION,
     runtime: resolvedRuntime,
     app,
     destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      if (windowRef.__IG_ENGAGEMENT_AUDITOR_V4__ === handle) {
+        delete windowRef.__IG_ENGAGEMENT_AUDITOR_V4__;
+      }
       app.destroy();
-      try { delete windowRef.__IG_ENGAGEMENT_AUDITOR_V4__; } catch {}
     }
   });
-
   windowRef.__IG_ENGAGEMENT_AUDITOR_V4__ = handle;
+  try {
+    app.mount();
+  } catch (error) {
+    handle.destroy();
+    throw error;
+  }
   return handle;
 }

@@ -66,3 +66,43 @@ test("confidenceFromCoverage explains why data is not evaluable", () => {
   assert.equal(result.level, "low");
   assert.ok(result.reasons.length > 0);
 });
+
+test("missing counts stay unknown and observed zeros remain evaluable", () => {
+  for (const invalid of [null, undefined, "", "   ", false, [], {}, -1, 1.5, Infinity]) {
+    const missing = makeCoverageUnit({ expected: invalid, returned: 0 });
+    assert.equal(missing.expected, null);
+    assert.equal(missing.known, false);
+    assert.equal(makeCoverageUnit({ expected: 2, returned: invalid }).percent, null);
+  }
+  assert.equal(makeCoverageUnit({ expected: "0", returned: 0 }).percent, 100);
+  const unit = makeCoverageUnit({ expected: 0, returned: 0 });
+  const summary = summarizeAuditCoverage([{ coverage: { likes: unit, comments: unit } }]);
+  assert.equal(summary.evaluablePosts, 1);
+  assert.equal(summary.overallPercent, null);
+  assert.equal(summary.confidence.level, "low");
+});
+
+test("unknown posts reduce confidence even when every known count matches", () => {
+  const likes = makeCoverageUnit({ expected: 8, returned: 8 });
+  const comments = makeCoverageUnit({ expected: 2, returned: 2 });
+  const posts = Array.from({ length: 10 }, () => ({ coverage: { likes, comments } }));
+  delete posts[0].coverage.comments;
+  const oneMissing = summarizeAuditCoverage(posts);
+  assert.equal(oneMissing.unknownPosts, 1);
+  assert.equal(oneMissing.overallPercent, 100);
+  assert.equal(oneMissing.highCoveragePostPercent, 90);
+  assert.equal(oneMissing.confidence.level, "medium");
+  assert.equal(oneMissing.diagnostics[0].percent, null);
+
+  for (const post of posts.slice(1, 9)) post.coverage.comments = makeCoverageUnit({ expected: 2, returned: 1, known: false });
+  const partial = summarizeAuditCoverage(posts);
+  assert.equal(partial.unknownPosts, 9);
+  assert.equal(partial.highCoveragePostPercent, 10);
+  assert.equal(partial.confidence.level, "low");
+
+  for (const modality of ["likes", "comments"]) {
+    const single = summarizeAuditCoverage(posts.slice(-1), { enabledModalities: [modality] });
+    assert.equal(single.overallPercent, 100);
+    assert.equal(single.confidence.level, "low");
+  }
+});

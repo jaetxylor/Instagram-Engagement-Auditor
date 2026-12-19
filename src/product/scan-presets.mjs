@@ -1,3 +1,5 @@
+import { normalizeAuditSettings } from "../core/audit-schema.mjs";
+
 export const SCAN_PRESETS = Object.freeze({
   quick: Object.freeze({
     id: "quick",
@@ -41,7 +43,7 @@ export const SCAN_PRESETS = Object.freeze({
 });
 
 export function getScanPreset(id = "quick") {
-  const preset = SCAN_PRESETS[id] ?? SCAN_PRESETS.quick;
+  const preset = Object.hasOwn(SCAN_PRESETS, id) ? SCAN_PRESETS[id] : SCAN_PRESETS.quick;
   return {
     id: preset.id,
     label: preset.label,
@@ -52,9 +54,9 @@ export function getScanPreset(id = "quick") {
 
 export function resolveScanConfiguration({ preset = "quick", overrides = {} } = {}) {
   const base = getScanPreset(preset);
-  return {
-    preset: base.id,
+  return normalizeAuditSettings({
     ...base.configuration,
-    ...overrides
-  };
+    ...overrides,
+    preset: base.id
+  });
 }
