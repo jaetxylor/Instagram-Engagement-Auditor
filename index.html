@@ -2,185 +2,157 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Copy the Instagram Engagement Auditor V3 browser script.">
-  <title>Instagram Engagement Auditor V3</title>
-  <style>
-    :root{color-scheme:dark;--bg:#0b0d11;--panel:#14171d;--panel2:#0d1015;--text:#f5f7fb;--muted:#9299a6;--line:#ffffff18;--accent:#d946ef;--accent2:#833ab4;--ok:#43d275;--warn:#facc15}
-    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;min-height:100vh;background:radial-gradient(circle at 10% 0,#833ab433,transparent 32rem),radial-gradient(circle at 100% 0,#405de633,transparent 30rem),var(--bg);color:var(--text);font:16px/1.55 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.shell{width:min(1040px,calc(100% - 32px));margin:0 auto;padding:56px 0}.card{border:1px solid var(--line);border-radius:18px;background:#14171de8;box-shadow:0 28px 90px #0006;overflow:hidden}.hero{padding:38px}.eyebrow{display:inline-flex;padding:5px 9px;border:1px solid #d946ef55;border-radius:999px;color:#e8b1f2;background:#d946ef12;font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase}h1{margin:16px 0 10px;font-size:clamp(38px,7vw,72px);line-height:.95;letter-spacing:-.045em}h2{margin:0 0 8px;font-size:24px}h3{margin:0 0 6px;font-size:15px}p{color:var(--muted);max-width:760px}.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}.btn{appearance:none;border:1px solid var(--line);border-radius:11px;background:#1c2028;color:#fff;padding:12px 16px;font-weight:800;text-decoration:none;cursor:pointer;transition:.15s ease}.btn.primary{border:0;background:linear-gradient(135deg,#833ab4,#fd1d1d,#fcb045)}.btn:hover:not(:disabled){transform:translateY(-1px);border-color:#ffffff33}.btn:disabled{opacity:.55;cursor:not-allowed}.status{margin-top:12px;color:var(--muted);font-size:13px;min-height:20px}.status.ok{color:#8fe1a6}.status.err{color:#ff9a9a}.section{padding:30px 38px;border-top:1px solid var(--line)}.code-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}.code-actions{display:flex;gap:8px;flex-wrap:wrap}.codebox{position:relative;border:1px solid var(--line);border-radius:14px;background:var(--panel2);overflow:hidden}.code-meta{display:flex;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);color:#7f8794;font-size:12px}.code-scroll{max-height:520px;overflow:auto}.code-scroll pre{margin:0;padding:18px;min-width:max-content}.code-scroll code{display:block;max-width:none;background:none;border:0;padding:0;color:#d9dce3;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;user-select:text}.loading{padding:28px;color:#8e96a3;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.steps ol{padding-left:22px}.steps li{margin:9px 0;color:#cdd2da}.shortcut-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:18px 0}.shortcut{padding:16px;border:1px solid var(--line);border-radius:12px;background:#101319}.shortcut strong{display:block;margin-bottom:8px}.keys{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.key{display:inline-flex;align-items:center;justify-content:center;min-height:31px;padding:4px 9px;border:1px solid #ffffff24;border-bottom-color:#ffffff3d;border-radius:7px;background:#090c10;color:#fff;font:700 13px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;box-shadow:0 2px 0 #000}.or{color:#737c89;font-size:12px}.shortcut small{display:block;margin-top:9px;color:#858d9a}.note{margin-top:20px;padding:14px;border:1px solid #facc1533;border-radius:11px;background:#facc150d;color:#d9c878;font-size:14px}.privacy{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:18px}.mini{padding:13px;border:1px solid var(--line);border-radius:11px;background:#101319}.mini b{display:block;margin-bottom:3px}.mini span{color:#858d9a;font-size:13px}.footer{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:18px 4px;color:#727b89;font-size:13px}.footer a{color:#cfa7ff}.steps a,.section a{color:#cfa7ff}@media(max-width:720px){.shell{padding:20px 0}.hero,.section{padding:24px 20px}.code-head{display:block}.code-actions{margin-top:14px}.actions{display:grid}.btn{text-align:center}.privacy,.shortcut-grid{grid-template-columns:1fr}.code-scroll{max-height:420px}}
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Run a read-only Instagram engagement audit and compare saved reports privately in your browser.">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Instagram Engagement Auditor</title>
+  <link rel="stylesheet" href="dashboard.css">
+  <script type="module" src="dashboard.mjs"></script>
 </head>
 <body>
-  <main class="shell">
-    <section class="card">
-      <div class="hero">
-        <span class="eyebrow">Read-only browser audit</span>
-        <h1>Instagram Engagement Auditor V3</h1>
-        <p>Analyze followers, following, post likes/comments, engagement confidence, profile engagement rate, non-followbacks, and optional following-to-follower ratios inside your existing Instagram browser session.</p>
-        <div class="actions">
-          <button class="btn primary" id="copy-top">Copy auditor code</button>
-          <a class="btn" href="#code">View code</a>
-          <a class="btn" href="./instagram-engagement-auditor.js">Raw source</a>
-          <a class="btn" href="https://github.com/jaetxylor/Instagram-Engagement-Auditor">GitHub repository</a>
-        </div>
-        <div class="status" id="status">Loading the current V3 source from this repository…</div>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/></symbol>
+    <symbol id="users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20v-1a6 6 0 0 1 6-5h2a6 6 0 0 1 6 5v1M16 4a4 4 0 0 1 0 8m2 3a5 5 0 0 1 4 5"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><rect x="7" y="3" width="14" height="14" rx="3"/><path d="M3 8v10a3 3 0 0 0 3 3h10M7 14l5-5 4 4 2-2 3 3"/><circle cx="16" cy="7" r="1"/></symbol>
+    <symbol id="heart" viewBox="0 0 24 24"><path d="M20 5a5.5 5.5 0 0 0-8 1 5.5 5.5 0 0 0-8-1c-4 4-1 8 0 9l8 7 8-7c1-1 4-5 0-9Z"/></symbol>
+    <symbol id="chat" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-13 8l-5 1 1-5A9 9 0 1 1 21 12Z"/><path d="M8 12h.1m3.9 0h.1m3.9 0h.1"/></symbol>
+    <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+    <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+    <symbol id="open" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="compare" viewBox="0 0 24 24"><path d="M3 7h17l-4-4M21 17H4l4 4"/></symbol>
+    <symbol id="right" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></symbol>
+    <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap top">
+      <div class="brand">
+        <svg width="39" height="39" viewBox="0 0 40 40" aria-hidden="true">
+          <defs><linearGradient id="mark" x2="1" y2="1"><stop stop-color="#6445ef"/><stop offset=".53" stop-color="#ad40dc"/><stop offset="1" stop-color="#ff7b5c"/></linearGradient></defs>
+          <rect width="40" height="40" rx="12" fill="url(#mark)"/>
+          <g fill="none" stroke="white" stroke-width="3.4" stroke-linecap="round"><path d="M12 27v-7m8 7V11m8 16V16"/></g>
+        </svg>
+        <div><b>Engagement Auditor</b><small>for Instagram</small></div>
       </div>
-
-      <div class="section" id="code">
-        <div class="code-head">
-          <div>
-            <h2>Copy the code</h2>
-            <p style="margin:4px 0 0">The complete auditor is shown below. Click Copy code, or select the text manually.</p>
-          </div>
-          <div class="code-actions">
-            <button class="btn primary" id="copy-code">Copy code</button>
-            <button class="btn" id="select-code">Select all</button>
-          </div>
-        </div>
-
-        <div class="codebox">
-          <div class="code-meta">
-            <span>instagram-engagement-auditor.js</span>
-            <span id="code-size">Loading…</span>
-          </div>
-          <div class="code-scroll">
-            <div class="loading" id="loading">Loading source…</div>
-            <pre id="pre" hidden><code id="source"></code></pre>
-          </div>
-        </div>
+      <nav aria-label="Reports">
+        <button data-view="overview" aria-current="page"><svg><use href="#grid"/></svg>Overview</button>
+        <button data-view="followers"><svg><use href="#users"/></svg>Followers</button>
+        <button data-view="posts"><svg><use href="#layers"/></svg>Posts</button>
+      </nav>
+      <button class="button" id="get"><svg><use href="#code"/></svg>Get scanner</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <noscript>Enable JavaScript to open reports. You can also <a href="./instagram-engagement-auditor.js">view the scanner source</a>.</noscript>
+    <div class="heading">
+      <div>
+        <div class="headline"><h1 tabindex="-1">Audience overview</h1><span id="badge">Sample data</span></div>
+        <div id="dates"></div>
       </div>
-
-      <div class="section steps">
-        <h2>How to use</h2>
-        <p>Use <strong>Chrome or Edge on desktop</strong>. First copy the auditor code above, then open Instagram and use the shortcut for your computer:</p>
-
-        <div class="shortcut-grid">
-          <div class="shortcut">
-            <strong>Windows</strong>
-            <div class="keys">
-              <span class="key">Ctrl</span><span>+</span><span class="key">Shift</span><span>+</span><span class="key">I</span>
-              <span class="or">or</span>
-              <span class="key">F12</span>
+      <div class="actions">
+        <button class="button" id="compareBtn"><svg><use href="#compare"/></svg>Compare</button>
+        <button class="button primary" id="openBtn"><svg><use href="#open"/></svg>Open audit</button>
+      </div>
+    </div>
+    <div id="context" hidden></div>
+    <section id="overview" aria-label="Overview">
+      <div class="metrics" id="metrics"></div>
+      <div class="columns">
+        <section class="card plot">
+          <div class="split">
+            <h2>Post performance</h2>
+            <div id="series" role="group" aria-label="Chart metric">
+              <button data-key="er" aria-pressed="true">ER %</button>
+              <button data-key="likeCount" aria-pressed="false">Likes</button>
+              <button data-key="commentCount" aria-pressed="false">Comments</button>
             </div>
-            <small>Opens Developer Tools in Chrome or Edge.</small>
           </div>
-          <div class="shortcut">
-            <strong>macOS / Mac</strong>
-            <div class="keys">
-              <span class="key">⌘ Command</span><span>+</span><span class="key">⌥ Option</span><span>+</span><span class="key">I</span>
-            </div>
-            <small>Opens Developer Tools in Chrome or Edge on a Mac.</small>
+          <div id="plotNote" class="muted"></div>
+          <div id="chart"></div>
+        </section>
+        <section class="card mix">
+          <h2>Follower engagement</h2>
+          <div class="muted" id="mixNote"></div>
+          <div class="mixBody">
+            <div id="ring"></div>
+            <div id="legend"></div>
           </div>
-        </div>
-
-        <ol>
-          <li>Click <strong>Copy code</strong> above.</li>
-          <li>Open <a href="https://www.instagram.com/">instagram.com</a> on desktop and sign in.</li>
-          <li>Press the <strong>Windows</strong> or <strong>Mac</strong> Developer Tools shortcut shown above.</li>
-          <li>In DevTools, open <strong>Sources → Snippets</strong>. If Sources is hidden, use the <strong>&gt;&gt;</strong> overflow menu.</li>
-          <li>Click <strong>+ New snippet</strong>.</li>
-          <li>Paste the copied JavaScript into the snippet.</li>
-          <li>Click the <strong>▶ Run</strong> button.</li>
-          <li>The auditor will open over Instagram. Review the settings, then start the read-only scan.</li>
-        </ol>
-
-        <div class="note"><strong>Mac users:</strong> these instructions refer to Chrome or Edge on macOS. Safari's Web Inspector works differently and does not use the same Chrome/Edge Snippets workflow.</div>
-
-        <div class="privacy">
-          <div class="mini"><b>Read-only</b><span>No follow, unfollow, like, comment, or DM actions.</span></div>
-          <div class="mini"><b>Local session</b><span>Runs inside the Instagram session already open in your browser.</span></div>
-          <div class="mini"><b>Exportable</b><span>Audit results can be exported as CSV or JSON.</span></div>
-        </div>
-
-        <div class="note"><strong>Important:</strong> Instagram's private web endpoints are undocumented and may change. Review identity-coverage confidence before treating a zero-interaction result as definitive inactivity.</div>
+        </section>
+        <section class="card best">
+          <div class="split"><h2>Top posts</h2><button class="link" data-go="posts">View all <svg><use href="#right"/></svg></button></div>
+          <div id="best"></div>
+        </section>
+        <section class="card changes">
+          <div class="split"><h2>Follower changes</h2><button class="link" id="manage">Compare</button></div>
+          <div id="movement"></div>
+        </section>
+      </div>
+      <details class="card notes">
+        <summary>How to read this audit</summary>
+        <p id="method"></p>
+        <p>Engagement rate (ER) divides displayed likes and comments by the follower count at the time of the audit. Profile ER is the median after filtering outliers with the 1.5×IQR rule. V3.1 uses up to 12 recent usable posts. V3.0 used the usable posts from the latest 12.</p>
+        <p>Someone counts as engaged if the scanner saw them like or comment at least once. Missing identities and hidden counts can make activity look lower. An inactivity label only describes the scanned posts. It cannot tell you who viewed a post or who unfollowed you.</p>
+        <p>Changes use the earlier export as a baseline. “pp” means percentage points. Settings, available posts and coverage can differ between reports.</p>
+      </details>
+    </section>
+    <section class="card browser" id="browser" hidden aria-label="Report details">
+      <div class="tools">
+        <input id="find" aria-label="Search accounts" type="search" placeholder="Search name or @username">
+        <select id="filter" aria-label="Filter followers"></select>
+        <select id="sort" aria-label="Sort results"></select>
+      </div>
+      <div class="split"><div id="listNote" class="muted" role="status"></div><button class="link" id="save">Export CSV</button></div>
+      <div id="list"></div>
+      <div class="pagination">
+        <button class="button" id="prev">Previous</button><span id="page"></span><button class="button" id="next">Next</button>
       </div>
     </section>
-
-    <footer class="footer">
-      <span>Created by <a href="https://github.com/jaetxylor">@jaetxylor</a></span>
-      <span>Apache-2.0 · Independent project; not affiliated with Instagram or Meta.</span>
+    <footer>
+      <span><svg><use href="#lock"/></svg>Reports stay in this tab.</span>
+      <button class="link" id="clear" hidden>Clear reports &amp; show sample</button>
+      <a href="https://github.com/jaetxylor/Instagram-Engagement-Auditor">GitHub · @jaetxylor</a>
     </footer>
+    <p class="legal">Independent project. Unaffiliated with Instagram or Meta.</p>
   </main>
-
-  <script>
-    const sourceEl = document.getElementById("source");
-    const preEl = document.getElementById("pre");
-    const loadingEl = document.getElementById("loading");
-    const statusEl = document.getElementById("status");
-    const codeSizeEl = document.getElementById("code-size");
-    const copyButtons = [document.getElementById("copy-top"), document.getElementById("copy-code")];
-    let sourceText = "";
-
-    async function getScript() {
-      const local = `./instagram-engagement-auditor.js?v=${Date.now()}`;
-      const raw = "https://raw.githubusercontent.com/jaetxylor/Instagram-Engagement-Auditor/main/instagram-engagement-auditor.js";
-      for (const url of [local, raw]) {
-        try {
-          const response = await fetch(url, { cache: "no-store" });
-          if (response.ok) return await response.text();
-        } catch (_) {}
-      }
-      throw new Error("Could not load the auditor source.");
-    }
-
-    function setCopyText(text) {
-      copyButtons.forEach(button => {
-        if (!button) return;
-        button.textContent = text;
-      });
-    }
-
-    async function copyCode() {
-      if (!sourceText) return;
-      try {
-        await navigator.clipboard.writeText(sourceText);
-        statusEl.className = "status ok";
-        statusEl.textContent = `Copied ${sourceText.length.toLocaleString()} characters. Open Instagram → DevTools → Sources → Snippets and paste.`;
-        setCopyText("Copied ✓");
-        setTimeout(() => setCopyText("Copy auditor code"), 2200);
-      } catch (_) {
-        const range = document.createRange();
-        range.selectNodeContents(sourceEl);
-        const selection = window.getSelection();
-        selection.removeAllRanges();
-        selection.addRange(range);
-        statusEl.className = "status";
-        statusEl.textContent = "Clipboard access was blocked, so the code has been selected. Copy it with Ctrl+C / Cmd+C.";
-      }
-    }
-
-    function selectCode() {
-      if (!sourceText) return;
-      const range = document.createRange();
-      range.selectNodeContents(sourceEl);
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      statusEl.className = "status ok";
-      statusEl.textContent = "All code selected. Press Ctrl+C on Windows/Linux or Cmd+C on macOS.";
-    }
-
-    copyButtons.forEach(button => button?.addEventListener("click", copyCode));
-    document.getElementById("select-code").addEventListener("click", selectCode);
-
-    (async () => {
-      try {
-        sourceText = await getScript();
-        sourceEl.textContent = sourceText;
-        loadingEl.hidden = true;
-        preEl.hidden = false;
-        codeSizeEl.textContent = `${sourceText.length.toLocaleString()} characters`;
-        statusEl.className = "status ok";
-        statusEl.textContent = "Latest auditor source loaded. You can copy it directly below.";
-      } catch (error) {
-        loadingEl.textContent = "Unable to load the source. Use the Raw source button above.";
-        codeSizeEl.textContent = "Unavailable";
-        statusEl.className = "status err";
-        statusEl.textContent = error.message;
-        copyButtons.forEach(button => button.disabled = true);
-        document.getElementById("select-code").disabled = true;
-      }
-    })();
-  </script>
+  <dialog id="files" aria-labelledby="fileTitle">
+    <button class="close" aria-label="Close" data-close><svg><use href="#cross"/></svg></button>
+    <h2 id="fileTitle">Open audit</h2>
+    <p>Use a JSON file saved with <b>Export JSON</b> in the V3 auditor. Files are processed locally and cleared on reload.</p>
+    <form id="importForm">
+      <label id="nowFile">Latest audit<input id="latest" type="file" accept=".json,application/json"></label>
+      <p id="currentLabel" hidden></p>
+      <label id="pastFile">Earlier audit for the same account<input id="earlier" type="file" accept=".json,application/json"></label>
+      <p class="error" id="fileError" role="alert"></p>
+      <label id="permission" hidden><input id="confirm" type="checkbox"> Both reports belong to the same account.</label>
+      <div class="actions"><button class="button primary" id="read">Open audit</button>
+        <button class="link" type="button" id="remove">Remove comparison</button></div>
+    </form>
+    <p>Need a report? <button class="link" id="how">Get the desktop scanner</button></p>
+  </dialog>
+  <dialog id="scanner" aria-labelledby="scannerTitle">
+    <button class="close" aria-label="Close" data-close><svg><use href="#cross"/></svg></button>
+    <h2 id="scannerTitle">Get the scanner</h2>
+    <p>Run the read-only auditor in Chrome or Edge on a desktop. You can review the exported report here on any device.</p>
+    <div class="actions">
+      <button class="button primary" id="copy" disabled>Copy auditor code</button>
+      <a class="button" href="./instagram-engagement-auditor.js" download>Download JS</a>
+    </div>
+    <p id="status" role="status"></p>
+    <ol>
+      <li>Review the source below, then copy the code. Only run code you trust.</li>
+      <li>Sign in to <a href="https://www.instagram.com/" target="_blank" rel="noopener">Instagram</a>. Open Developer Tools with <b>Ctrl + Shift + I</b> on Windows or <b>⌘ + ⌥ + I</b> on Mac.</li>
+      <li>Choose <b>Sources → Snippets → New snippet</b>. Paste the code and press <b>▶ Run</b>.</li>
+      <li>Check your settings and start the audit. Choose <b>Export JSON</b>, then return here and select <b>Open audit</b>.</li>
+    </ol>
+    <details id="sourceDetails">
+      <summary>View scanner source</summary>
+      <button class="link" id="select" disabled>Select all</button>
+      <pre tabindex="0"><code id="source"></code></pre>
+    </details>
+    <p>The scanner reads data available to your signed-in session. Instagram may limit requests or return partial data. Keep exports private.</p>
+  </dialog>
 </body>
 </html>
