@@ -112,16 +112,6 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build 2>&1 | tee build/ios-release-build.log
 
-      - name: Test bundled scanner with XCUITest on iPhone and iPad
-        timeout-minutes: 21
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: |
-          set -o pipefail
-          command -v xcodegen || brew install xcodegen
-          node --check scripts/simulator/audit.js
-          python3 scripts/simulator/run.py 2>&1 | tee build/ios-ui-tests.log
-
       - name: Upload unsigned Safari packaging artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -132,6 +122,42 @@ jobs:
             build/safari-packager.log
             build/ios-simulator-build.log
             build/ios-release-build.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  simulator:
+    name: WebKit on ${{ matrix.family }}
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iPhone, iPad]
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build and check packaged scanner
+        run: |
+          npm run build:extension
+          npm run verify:extension
+          node --check scripts/simulator/audit.js
+      - name: Run XCUITest in isolated WebKit
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          SIMULATOR_FAMILY: ${{ matrix.family }}
+        run: |
+          set -o pipefail
+          command -v xcodegen || brew install xcodegen
+          mkdir -p build
+          python3 scripts/simulator/run.py "$SIMULATOR_FAMILY" 2>&1 | tee build/ios-ui-tests.log
+      - name: Collect screenshots and device results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engagement-auditor-${{ matrix.family }}-tests
+          path: |
             build/ios-ui-tests.log
             build/simulator-results/
           if-no-files-found: warn

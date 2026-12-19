@@ -1,5 +1,6 @@
 """Run the built Safari content script offline in Apple WebKit on both device families."""
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -42,12 +43,14 @@ def test(project, family, results):
     result = results / f"{family}.xcresult"
     print(f"Testing {entry['name']} on iOS {'.'.join(map(str, version))} ({udid})", flush=True)
     try:
-        subprocess.run(["xcrun", "simctl", "bootstatus", udid, "-b"], timeout=150, check=True)
+        # A hosted runner's very first boot can spend several minutes on
+        # system data migration. Keep this separate from the XCTest budget.
+        subprocess.run(["xcrun", "simctl", "bootstatus", udid, "-b"], timeout=420, check=True)
         subprocess.run([
             "xcodebuild", "test", "-project", project, "-scheme", "AuditFixture",
             "-destination", f"platform=iOS Simulator,id={udid}", "-parallel-testing-enabled", "NO",
             "-resultBundlePath", result, "-derivedDataPath", project.parent / "DerivedData",
-        ], timeout=360, check=True)
+        ], timeout=540, check=True)
         summary = output("xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result)
         (results / f"{family}.json").write_text(summary + "\n")
         print(summary, flush=True)
@@ -55,10 +58,14 @@ def test(project, family, results):
             raise RuntimeError(f"No successful {family} tests in the result bundle")
     finally:
         if entry["state"] == "Shutdown":
-            subprocess.run(["xcrun", "simctl", "shutdown", udid], timeout=30, check=False)
+            subprocess.run(["xcrun", "simctl", "shutdown", udid], timeout=90, check=False)
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("family", nargs="?", choices=["iPhone", "iPad"])
+    family = parser.parse_args().family
+    families = [family] if family else ["iPhone", "iPad"]
     RESULTS.mkdir(parents=True, exist_ok=True)
     results = Path(tempfile.mkdtemp(prefix="run-", dir=RESULTS))
     print(f"Test evidence: {results}", flush=True)
@@ -69,7 +76,7 @@ def main():
             shutil.copy(source, directory)
         print("content.js SHA-256", hashlib.sha256(CONTENT.read_bytes()).hexdigest(), flush=True)
         subprocess.run(["xcodegen", "generate"], cwd=directory, timeout=45, check=True)
-        for family in ["iPhone", "iPad"]:
+        for family in families:
             try:
                 test(directory / "AuditFixture.xcodeproj", family, results)
             except (RuntimeError, subprocess.SubprocessError) as error:
