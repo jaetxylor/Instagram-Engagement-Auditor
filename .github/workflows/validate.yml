@@ -25,6 +25,10 @@ jobs:
           node --check instagram-engagement-auditor.js
           node --check dashboard.mjs
           node --check report.mjs
+          node --check mobile/instagram-engagement-auditor.user.js
+
+      - name: Verify installable mobile scanner matches source
+        run: node scripts/build-mobile.mjs --check
 
       - name: Test scanner and report comparisons offline
         run: node --test test/*.test.mjs
