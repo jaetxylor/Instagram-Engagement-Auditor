@@ -160,7 +160,7 @@ async function launchFromPopup(context, send) {
   const popup = await context.newPage();
   await popup.exposeFunction('sendToTab', send);
   await popup.addInitScript(url => {
-    globalThis.close = () => { document.documentElement.dataset.closed = "true"; };
+    globalThis.close = () => { document.documentElement.dataset.closed = 'true'; };
     globalThis.browser = {
       runtime: { id: 'test-extension', getURL: path => new URL(path, location.origin).href },
       tabs: {
@@ -188,7 +188,6 @@ async function checkLayout(page) {
   );
   assert.deepEqual(overflowing, [], 'Horizontal overflow at ' + JSON.stringify(page.viewportSize()));
 }
-
 
 const action = id => `[data-action="${id}"]`;
 const quick = action('start') + '[data-preset="quick"]';
@@ -351,7 +350,6 @@ async function dashboard(page, json) {
   await checkLayout(page);
 }
 
-
 async function failures(page, network, bridge) {
   const send = name => bridge.send({ type: 'iga_v4_' + name });
   const at = selector => page.locator(selector);
@@ -362,6 +360,19 @@ async function failures(page, network, bridge) {
   const first = network.holdNext();
   await at(action('start-custom')).tap();
   await first();
+  await bridge.evaluate(`
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  `);
+  network.release();
+  await at(host).getByText(/paused while this tab was hidden/i).waitFor();
+  await bridge.evaluate(`
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  `);
+  const resumed = network.holdNext();
+  await at(action('resume')).tap();
+  await resumed();
   const beforeClose = network.calls.length;
   await send('close');
   await at(host).waitFor({ state: 'detached' });
@@ -377,12 +388,23 @@ async function failures(page, network, bridge) {
   await send('close');
   await page.context().addCookies([{ url: origin + '/', name: 'ds_user_id', value: owner }]);
   await send('launch');
-  await at(action('discard') + ',' + quick).first().waitFor();
-  if (await at(action('discard')).isVisible()) await at(action('discard')).tap();
+  await at(action('discard')).tap();
+  const switched = network.holdNext();
+  await at(quick).tap();
+  await switched();
+  await page.context().addCookies([{ url: origin + '/', name: 'ds_user_id', value: '930001' }]);
+  network.release();
+  await at(host).getByText(/account changed/i).waitFor();
+  assert.equal(network.calls.length, beforeClose + 1, 'Account change must interrupt the scan');
+  await send('close');
+  await page.context().addCookies([{ url: origin + '/', name: 'ds_user_id', value: owner }]);
+  await send('launch');
+  await at(action('clear-history')).tap();
+  await at(action('confirm-clear')).tap();
   network.failNext({ status: 429, json: { message: 'feedback_required' } });
   await at(quick).tap();
   await at(host).getByText(/limited requests/i).first().waitFor();
-  assert.equal(network.calls.length, beforeClose + 1, 'Rate limits must stop further reads');
+  assert.equal(network.calls.length, beforeClose + 2, 'Rate limits must stop further reads');
   assert.equal(await at(action('export-json')).count(), 0);
   await send('close');
 }

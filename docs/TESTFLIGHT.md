@@ -39,7 +39,7 @@ Use a permitted test account and small scans. Stop if Instagram returns a challe
 
 ## Data handling
 
-The extension reads the signed-in account identifier and sends read requests to Instagram through the current browser session. The scanner has no developer analytics backend. Browser site storage can retain checkpoints, identifiers, usernames, relationship lists, engagement observations and cached profile counts. Treat this as site data accessible in the page's origin. Disabling the extension is not a data deletion step. Clear local history using the scanner, clear the report viewer separately and delete exported files where you saved or shared them.
+The extension reads the signed-in account identifier and sends read requests to Instagram through the current browser session. The scanner has no developer analytics backend. Browser site storage can retain checkpoints, identifiers, usernames, relationship lists, engagement observations, comment text, profile image URLs and cached profile counts. Treat this as site data accessible in the page's origin. Disabling the extension is not a data deletion step. Clear local history using the scanner, clear the report viewer separately and delete exported files where you saved or shared them.
 
 ## Rebuild and verify
 

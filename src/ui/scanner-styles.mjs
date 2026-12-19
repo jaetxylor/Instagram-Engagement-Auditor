@@ -52,7 +52,12 @@ progress { display:block; width:100%; height:12px; accent-color:var(--accent); m
 .topbar { position:sticky; top:0; z-index:1; background:var(--base); border-bottom:1px solid var(--line); padding:calc(10px + env(safe-area-inset-top)) 0 10px; }
 .brand,.topbar .shell { display:flex; align-items:center; gap:10px; }
 .brand { margin-right:auto; line-height:1.25; font-weight:700; }
-.mark,.avatar { display:grid; place-items:center; width:38px; height:38px; flex:none; border-radius:12px; background:linear-gradient(135deg,#6236b4,#a72b86 60%,#d3425d); font-weight:800; }
+.topbar button { flex:none; white-space:nowrap; }
+.mark,.avatar { display:grid; place-items:center; width:38px; height:38px; flex:none; border-radius:12px; font-weight:800; }
+.mark { display:flex; justify-content:center; align-items:flex-end; gap:4px; padding-bottom:10px; background:linear-gradient(135deg,#6445ef,#ad40dc 53%,#ff7b5c); }
+.mark::before,.mark i,.mark::after { content:""; width:3.5px; border-radius:4px; height:10px; background:white; }
+.mark i { height:19px; }
+.mark::after { height:14px; }
 .eyebrow { display:block; text-transform:uppercase; font-size:12px; font-weight:750; color:var(--accent); letter-spacing:.12em; }
 .panel { background:var(--panel); padding:var(--gap); margin-top:var(--gap); border-radius:20px; border:1px solid var(--line); }
 .panel > * + * { margin-top:14px; }
@@ -121,9 +126,12 @@ footer { font-size:13px; padding:20px 0 calc(40px + env(safe-area-inset-bottom))
   .panel { border-radius:16px; }
 }
 @media (max-width:430px) {
-  .mark { display:none; }
+  .brand { gap:7px; }
   .topbar .shell { gap:5px; }
   .topbar button { font-size:14px; padding-inline:8px; }
+}
+@media (max-width:350px) {
+  .mark { display:none; }
 }
 @media (max-height:500px) {
   .topbar { position:static; }

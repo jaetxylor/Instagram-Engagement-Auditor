@@ -55,7 +55,7 @@ jobs:
 
   mobile-browsers:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -65,11 +65,12 @@ jobs:
       - name: Build production resources
         run: npm run build:extension
       - name: Install test browsers
+        id: browsers
         run: |
           npm install --no-save --package-lock=false playwright@1.56.1
           npx playwright install --with-deps webkit chromium
       - name: Exercise phone and tablet layouts in WebKit
         run: PLAYWRIGHT_BROWSER=webkit npm run test:browser
       - name: Exercise phone and tablet layouts in Chromium
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         run: PLAYWRIGHT_BROWSER=chromium npm run test:browser

@@ -12,8 +12,8 @@ export const FILTERS = [
   ["active", "Active", r => r.key === "active"],
   ["nonfollowers", "Not following back", r => r.relationship.youFollow && !r.relationship.followsYou],
   ["followerOnly", "You don’t follow", r => r.relationship.followsYou && !r.relationship.youFollow],
-  ["otherEngagers", "Other engagers", r => r.key === "other_engager"],
-  ["ratioHigher", "Following > followers", r => r.followRatio?.moreFollowingThanFollowers]
+  ["otherEngagers", "Other engagers", r => !r.relationship.followsYou && r.observed?.postsEngaged > 0],
+  ["ratioHigher", "Following > followers", r => r.relationship.youFollow && r.followRatio?.moreFollowingThanFollowers]
 ];
 
 const STATUS_ORDER = [

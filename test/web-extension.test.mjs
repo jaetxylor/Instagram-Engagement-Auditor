@@ -20,7 +20,9 @@ test("web extension is Manifest V3 and scoped only to Instagram", () => {
   ];
   assert.ok(hosts.length > 0);
   assert.equal(hosts.some(host => host === "<all_urls>" || host.includes("*://*/*")), false);
-  assert.equal(hosts.every(host => host.includes("instagram.com")), true);
+  const expected = ["https://instagram.com/*", "https://www.instagram.com/*", "https://m.instagram.com/*"];
+  assert.deepEqual(manifest.host_permissions, expected);
+  assert.deepEqual(manifest.content_scripts[0].matches, expected);
 });
 
 test("extension content script is dormant until the user invokes the toolbar action", () => {

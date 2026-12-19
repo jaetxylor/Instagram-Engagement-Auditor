@@ -139,7 +139,7 @@ export function resultsScreen(run, share, allowReclassify) {
   const { account, relationships, posts, classifications, auditQuality, diagnostics, engagement } = buildAuditOverview(run);
   return `<section class="panel hero">
     <div class="split">
-      <div><span class="eyebrow">Audit complete</span><h2>@${esc(account.username || "your account")}</h2></div>
+      <div><span class="eyebrow">Audit complete</span><h2>${account.username ? "@" + esc(account.username) : "Your account"}</h2></div>
       <button data-action="quality">${esc(auditQuality.confidenceLevel)} confidence · ${pct(auditQuality.identityCoveragePercent)} coverage</button>
     </div>
     <p>${num(posts)} posts · ${num(diagnostics.requestCount)} requests · ${num(diagnostics.retries)} retries</p>
@@ -157,12 +157,17 @@ export function resultsScreen(run, share, allowReclassify) {
       ? `<p class="warning">Missing identities can hide real engagement. Check per-post coverage and audit notes before interpreting inactivity.</p>` : ""}
     ${engagementSummary(run, engagement, allowReclassify)}
     <div class="actions">
+      <button class="primary" data-action="accounts">View accounts</button>
+      <button data-action="show-inactive">View inactive</button>
+      <button data-action="show-nonfollowers">Not following back</button>
       <button data-action="scroll-ratio">Analyze follow ratios</button>
       <button data-action="quality">Per-post coverage</button>
-      <button data-action="export-json" data-lock>Export full JSON</button>
-      ${share ? '<button class="primary" data-action="share-json" data-lock>Share JSON</button>' : ""}
     </div>
-    <small>Full JSON includes account names and interactions across all filters. Share only with people you trust.</small>
+    <div class="actions">
+      <button data-action="export-json" data-lock>Export full JSON</button>
+      ${share ? '<button data-action="share-json" data-lock>Share JSON</button>' : ""}
+    </div>
+    <small>Full JSON includes usernames and comment text across all filters. Share only with people you trust.</small>
   </section>
   <section class="panel" id="ratio">
     <span class="eyebrow">Optional</span><h2>Follow-ratio analysis</h2>

@@ -415,6 +415,7 @@ export function createBrowserAuditorAppV4({
         renderPosts();
         return find("#coverage-list").scrollIntoView();
       case "quality": return find("#quality").scrollIntoView();
+      case "accounts": return find("#results").scrollIntoView();
       case "scroll-ratio": return find("#ratio").scrollIntoView();
       case "export-csv": return download("csv");
       case "export-json": return download("json");
@@ -427,12 +428,14 @@ export function createBrowserAuditorAppV4({
         if (state.controller) return stop(false);
         find("#ratio-progress").innerHTML = ratioProgress(state.ratio.progress, "Ratio scan stopped");
         return endRatio();
+      case "show-inactive":
+      case "show-nonfollowers":
       case "show-ratios":
-        state.activeFilter = "ratioHigher";
+        state.activeFilter = action === "show-ratios" ? "ratioHigher" : action === "show-inactive" ? "inactive" : "nonfollowers";
         state.query = find("#search").value = "";
         state.mutualOnly = find("#mutual-only").checked = false;
         updateList();
-        find("[data-filter=ratioHigher]").scrollIntoView({ inline: "nearest", block: "nearest" });
+        find("[data-filter][aria-pressed=true]").scrollIntoView({ inline: "nearest", block: "nearest" });
         return find("#results").scrollIntoView();
       case "clear-ratio-cache":
         await cache.clear();
@@ -475,8 +478,8 @@ export function createBrowserAuditorAppV4({
 
   function pauseForPageHide() { stop(true, true); }
 
-  async function mount() {
-    if (host.isConnected || state.destroyed) return api;
+  function mount() {
+    if (host.isConnected || state.destroyed) return Promise.resolve(api);
     if (windowRef.CSSStyleSheet?.prototype.replaceSync && "adoptedStyleSheets" in shadow) {
       const sheet = new windowRef.CSSStyleSheet();
       sheet.replaceSync(SCANNER_CSS);
@@ -487,7 +490,7 @@ export function createBrowserAuditorAppV4({
       shadow.appendChild(style);
     }
     app.innerHTML = `<header class="topbar"><div class="shell">
-      <div class="brand"><span class="mark" aria-hidden="true">IA</span>
+      <div class="brand"><span class="mark" aria-hidden="true"><i></i></span>
         <div><span class="wide">Instagram </span>Engagement Auditor<small>V4 · Read-only</small></div>
       </div>
       <button data-action="new-audit" data-lock hidden>New audit</button>
@@ -512,10 +515,14 @@ export function createBrowserAuditorAppV4({
     shadow.appendChild(app);
     mountTarget.appendChild(host);
     bindInputs();
-    if (typeof app.showModal === "function") app.showModal();
-    else app.setAttribute("open", "");
-    await checkSaved();
-    return api;
+    try {
+      if (typeof app.showModal === "function") app.showModal();
+      else app.setAttribute("open", "");
+    } catch (error) {
+      destroy();
+      throw error;
+    }
+    return checkSaved().then(() => api);
   }
 
   function close() {
