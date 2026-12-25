@@ -1,6 +1,8 @@
 import { compareReports, demoReports, parseReport } from "./report.mjs";
 
 const $ = selector => document.querySelector(selector);
+const extensionMode = ["safari-web-extension:", "chrome-extension:", "moz-extension:"].includes(location.protocol)
+  || globalThis.browser?.runtime?.getURL?.("index.html") === location.href;
 const icon = name => `<svg aria-hidden="true"><use href="#${name}"/></svg>`;
 const escape = text => String(text ?? "").replace(/[&<>"']/g, ch => ({
   "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
@@ -33,23 +35,29 @@ function useReports(latest, earlier = null, isDemo = false, confirmSameAccount =
   sample = isDemo;
   $("#badge").textContent = sample ? "Sample data" : `V${current.version}`;
   $("#clear").hidden = sample;
-  $("#dates").innerHTML = icon("calendar") + date(current.exportedAt) +
-    (previous ? ` <span>vs ${date(previous.exportedAt)}</span>` : "");
+  $("#dates").innerHTML = icon("calendar") + date(current.completedAt ?? current.exportedAt) +
+    (previous ? ` <span>vs ${date(previous.completedAt ?? previous.exportedAt)}</span>` : "");
   const notes = [];
   if (current.version.startsWith("3.0.")) notes.push("Legacy report. V3.0 could overstate confidence when posts had missing data.");
+  if (current.erFollowers != null && current.erFollowers !== current.followers.length) {
+    notes.push(`Engagement rates use the profile count of ${format(current.erFollowers)} followers. The scan returned ${format(current.followers.length)} accounts. List changes may reflect incomplete data.`);
+  }
   if (current.unknownPosts) notes.push(`${format(current.unknownPosts)} of ${format(current.posts.length)} posts have unknown coverage.`);
   if (current.confidence === "low") notes.push("Low confidence. Missing interactions do not establish inactivity.");
   if (current.settings && (!current.settings.likes || !current.settings.comments)) {
     notes.push(`Only ${current.settings.likes ? "likes" : "comments"} were scanned for identities.`);
   }
-  if (previous && (previous.version !== current.version || previous.posts.length !== current.posts.length ||
+  if (previous && previous.version[0] !== current.version[0]) {
+    notes.push("Comparing V3 and V4 by account ID. Scoring, coverage and scan settings can differ between versions.");
+  } else if (previous && (previous.version !== current.version || previous.posts.length !== current.posts.length ||
       JSON.stringify(previous.settings) !== JSON.stringify(current.settings))) {
     notes.push("The two audits differ in version, settings or post count. Interpret changes with care.");
   }
   $("#context").textContent = notes.join(" ");
   $("#context").hidden = !notes.length;
   const settings = current.settings;
-  $("#method").textContent = `The scanner matched ${pct(current.coverage)} of known interaction totals to identities (${current.confidence} confidence). ` +
+  $("#method").textContent = (current.coverage == null ? "Identity coverage is unknown. " :
+    `The scanner matched ${pct(current.coverage)} of known interaction totals to identities (${current.confidence} confidence). `) +
     (settings ? `Engaged followers with participation below ${settings.lowPct}% or activity on ${settings.lowPosts} or fewer posts are labelled low activity.` : "Classification thresholds were not saved in this export.");
   series = "er";
   renderOverview();
@@ -335,7 +343,7 @@ function openFiles(compare) {
   $("#nowFile").hidden = reuse;
   $("#latest").required = !reuse;
   $("#currentLabel").hidden = !reuse;
-  $("#currentLabel").textContent = reuse ? `Current audit · ${date(current.exportedAt)} · ${format(current.followers.length)} followers` : "";
+  $("#currentLabel").textContent = reuse ? `Current audit · ${date(current.completedAt ?? current.exportedAt)} · ${format(current.followers.length)} followers` : "";
   $("#pastFile").hidden = !compare;
   $("#earlier").required = compare;
   $("#remove").hidden = !(reuse && diff);
@@ -375,11 +383,17 @@ $("#clear").onclick = () => {
 };
 
 const scanner = $("#scanner"), source = $("#source");
+if (extensionMode) {
+  $("#get").innerHTML = icon("check") + "Scan help";
+  $("#how").textContent = $("#scannerTitle").textContent = "How to scan";
+  $("#desktopSetup").hidden = true;
+  $("#nativeSetup").hidden = false;
+}
 for (const button of document.querySelectorAll("[data-close]")) button.onclick = () => button.closest("dialog").close();
 $("#how").onclick = $("#get").onclick = async () => {
   files.close();
   scanner.showModal();
-  if (source.textContent) return;
+  if (extensionMode || source.textContent) return;
   $("#status").textContent = "Loading the scanner…";
   try {
     const response = await fetch("./instagram-engagement-auditor.js", {cache:"no-store"});

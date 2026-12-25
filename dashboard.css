@@ -103,6 +103,7 @@ summary {cursor:pointer;font-weight:600;color:var(--ink)}
 input[type=search],select {border:1px solid #dcddea;border-radius:9px;background:#fff;min-width:0;padding:10px 12px}
 input[type=search] {flex:1}
 .browser .split {margin:12px 0}
+.browser td:first-child {overflow-wrap:anywhere}
 .person {text-align:left;gap:10px;overflow-wrap:anywhere}
 .person .tile {flex:none;margin:0;border-radius:50%}
 .person small {display:block;font-size:12px;font-weight:400;color:var(--muted)}
@@ -208,4 +209,11 @@ pre {white-space:pre;max-height:40vh;overflow:auto;font-size:12px;background:#f7
   .card {padding:12px}
   .metric {padding:10px}
   .actions .button {font-size:13px}
+}
+@media(pointer:coarse) {
+  .button,.link,.legendRow,#series button,.tools input,.tools select {min-height:44px}
+  .tools input,.tools select {font-size:16px}
+  dialog .close {width:44px;height:44px;top:10px;right:10px}
+  dialog {overflow:auto;overscroll-behavior:contain}
+  .legal {margin-bottom:max(28px,env(safe-area-inset-bottom))}
 }

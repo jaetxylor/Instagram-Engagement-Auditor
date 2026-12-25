@@ -8,7 +8,7 @@ const labels = new Map([
   ["inactiveHigh", "High-confidence inactive"]
 ]);
 
-function check(condition, message = "This audit is incomplete or has invalid data. Choose a full V3 JSON export.") {
+function check(condition, message = "This audit is incomplete or has invalid data. Choose a full V3 or V4 JSON export.") {
   if (!condition) throw new Error(message);
 }
 
@@ -48,8 +48,72 @@ function scanSettings(settings) {
   return { likes, comments, postLimit: count(postLimit), lowPct: percent(lowPct), lowPosts: count(lowPosts) };
 }
 
+// V4 saves the engine run, including raw observations and profile metadata.
+// Project only the dashboard fields. Never use observations as a follower list.
+const v4Statuses = new Map([
+  ["active", "active"],
+  ["low_observed_engagement", "low"],
+  ["inactive_uncertain", "uncertain"],
+  ["inactive_likely", "inactiveLikely"],
+  ["inactive_high_confidence", "inactiveHigh"]
+]);
+
+function fromV4({ exportSchemaVersion, audit, meta }) {
+  check(exportSchemaVersion === 1 && audit?.schemaVersion === 1, "Choose a supported V4 JSON export.");
+  check(audit.status === "complete", "Choose a completed audit. A partial scan cannot be used for comparisons.");
+  const { configuration, relationships, classifications, metrics, posts, coverage } = audit;
+  check(configuration && typeof configuration === "object" && !Array.isArray(configuration));
+  check(Array.isArray(relationships?.followers) && Array.isArray(relationships.following));
+  check(Array.isArray(classifications) && classifications.length === relationships.followers.length);
+  check(Array.isArray(posts) && Array.isArray(coverage?.diagnostics) && metrics && typeof metrics === "object" && !Array.isArray(metrics));
+  const settings = {
+    likes: configuration.likes ?? true, comments: configuration.comments ?? true,
+    postLimit: configuration.postLimit ?? 0, lowPct: configuration.lowParticipationPercent ?? 10,
+    lowPosts: configuration.lowEngagedPosts ?? 1
+  };
+  const roster = new Set(), following = new Set();
+  for (const user of relationships.followers) id(user?.id, roster);
+  for (const user of relationships.following) id(user?.id, following);
+  let mutuals = 0;
+  const followers = classifications.map(row => {
+    const account = row?.account, observed = row?.observed;
+    check(roster.delete(account?.id), "Follower IDs do not match the full roster. Choose a complete audit export.");
+    const mutual = following.has(account.id);
+    check(row.relationship?.mutual === mutual && observed?.totalPosts === posts.length);
+    check(observed.postsEngaged != null && observed.postsEngaged <= posts.length);
+    if (mutual) mutuals++;
+    return {
+      id: account.id, username: account.username, fullName: account.fullName, mutual,
+      statusKey: v4Statuses.get(row.key), likes: settings.likes ? observed.likes : null,
+      comments: settings.comments ? observed.comments : null, engagedPosts: observed.postsEngaged,
+      participation: observed.participationPercent, score: observed.weightedScore, last: observed.last
+    };
+  });
+  return {
+    meta: { version: meta.version, exportedAt: meta.exportedAt, accountId: id(audit.source?.accountId), settings },
+    runId: id(audit.id), completedAt: date(audit.completedAt), erFollowers: count(metrics.followerCount),
+    relationships: { followers: followers.length, following: following.size, mutuals },
+    followers,
+    posts: posts.map(post => {
+      const stamp = number(post?.timestamp ?? post?.takenAt ?? post?.taken_at, { integer: true, max: 253402300799999 });
+      const time = stamp && stamp < 1e11 ? stamp * 1000 : stamp;
+      return {
+        pk: post?.id, code: post?.shortcode, date: time ? new Date(time).toISOString() : null,
+        likesHidden: post?.likesHidden, likeCount: post?.likeCount, commentCount: post?.commentCount
+      };
+    }),
+    profileMetrics: {
+      profileER: metrics.profileEngagementRate, avgLikes: metrics.averageLikesRecent, avgComments: metrics.averageCommentsRecent
+    },
+    coverage: {
+      overall: coverage.overallPercent, level: coverage.confidence?.level,
+      diagnostics: coverage.diagnostics.map(entry => ({ post: { pk: entry?.postId }, combined: entry?.percent }))
+    }
+  };
+}
+
 /**
- * Parse text from a V3.0 or V3.1 JSON export. Followers are the full roster,
+ * Parse a V3.0, V3.1 or V4 JSON export. Followers are the full roster,
  * posts are oldest first, dates are ISO strings, percentages use 0–100 units
  * (ER can exceed 100), and unavailable metrics stay null. Render names as text.
  */
@@ -60,11 +124,14 @@ export function parseReport(text) {
   } catch {
     throw new Error("Could not read this JSON file. Choose an audit exported with Export JSON.");
   }
-  const { meta, relationships, profileMetrics, coverage } = raw || {};
-  check(meta?.tool === "Instagram Engagement Auditor" && typeof meta.version === "string" && /^3\.[01]\.\d+$/.test(meta.version),
-    "Choose a V3.0 or V3.1 Instagram Engagement Auditor JSON export.");
+  const version = raw?.meta?.version;
+  const v4 = typeof version === "string" && /^4\.\d+\.\d+(?:-[\w.-]+)?$/.test(version);
+  check(raw?.meta?.tool === "Instagram Engagement Auditor" && typeof version === "string" && (v4 || /^3\.[01]\.\d+$/.test(version)),
+    "Choose a V3.0, V3.1 or V4 Instagram Engagement Auditor JSON export.");
+  if (v4) raw = fromV4(raw);
+  const { meta, relationships, profileMetrics, coverage } = raw;
   const exportedAt = date(meta.exportedAt);
-  check(exportedAt && Array.isArray(raw.followers) && Array.isArray(raw.posts) && raw.posts.length);
+  check(exportedAt && Array.isArray(raw.followers) && Array.isArray(raw.posts) && (v4 || raw.posts.length));
   check(relationships?.followers === raw.followers.length, "The follower total does not match the report. Choose a complete JSON export.");
   check(["low", "medium", "high"].includes(coverage?.level));
   check(profileMetrics == null || (typeof profileMetrics === "object" && !Array.isArray(profileMetrics)));
@@ -76,7 +143,7 @@ export function parseReport(text) {
     return {
       id: id(row.id, followerIds), username: row.username, fullName: row.fullName ?? "", mutual: row.mutual,
       likes: count(row.likes), comments: count(row.comments), engagedPosts: count(row.engagedPosts),
-      participation: percent(row.participation), score: count(row.score), last: date(row.last),
+      participation: percent(row.participation), score: v4 ? number(row.score) : count(row.score), last: date(row.last),
       statusKey: row.statusKey, status: labels.get(row.statusKey)
     };
   });
@@ -94,20 +161,23 @@ export function parseReport(text) {
       diagnostics.set(key, percent(entry.combined));
     }
   }
+  const erFollowers = v4 ? raw.erFollowers : followers.length;
   const posts = raw.posts.map(row => {
     const pk = id(row?.pk, postIds);
     check(row.code == null || (typeof row.code === "string" && /^[A-Za-z0-9_-]{0,100}$/.test(row.code)));
     const likeCount = row.likesHidden ? null : count(row.likeCount), commentCount = count(row.commentCount);
-    const er = followers.length && likeCount != null && commentCount != null
-      ? (likeCount + commentCount) / followers.length * 100 : null;
+    const er = erFollowers && likeCount != null && commentCount != null
+      ? (likeCount + commentCount) / erFollowers * 100 : null;
     return { pk, code: row.code ?? "", date: date(row.date), likeCount, commentCount, er, coverage: diagnostics.get(pk) ?? null };
   }).sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
+  if (v4) for (const key of diagnostics.keys()) check(postIds.has(key));
   const unknownPosts = coverage.diagnostics == null
     ? count(coverage.unknownPosts) : posts.filter(post => post.coverage == null).length;
   check(unknownPosts == null || unknownPosts <= posts.length);
 
   return {
     version: meta.version, exportedAt, accountId: meta.accountId == null ? null : id(meta.accountId),
+    ...(v4 ? { runId: raw.runId, completedAt: raw.completedAt, erFollowers } : {}),
     settings: scanSettings(meta.settings), followers, following, mutuals, posts,
     profileER: number(profileMetrics?.profileER), avgLikes: number(profileMetrics?.avgLikes),
     avgComments: number(profileMetrics?.avgComments), coverage: percent(coverage.overall),
@@ -124,7 +194,9 @@ export function compareReports(current, previous, { confirmSameAccount = false }
   if (current.accountId && previous.accountId) {
     check(current.accountId === previous.accountId, "These audits belong to different accounts. Choose an earlier report for the same account.");
   }
-  check(previous.exportedAt < current.exportedAt, "Choose a comparison report exported before the current report.");
+  check(!current.runId || current.runId !== previous.runId, "These files are exports of the same audit. Choose a different scan.");
+  check((previous.completedAt ?? previous.exportedAt) < (current.completedAt ?? current.exportedAt),
+    "Choose an audit from before the current report.");
   if ((!current.accountId || !previous.accountId) && confirmSameAccount !== true) {
     const error = new Error("An older export lacks an account ID. Confirm both reports belong to the same account to compare them.");
     error.code = "CONFIRM_ACCOUNT";

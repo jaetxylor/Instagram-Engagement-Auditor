@@ -93,9 +93,9 @@
       <details class="card notes">
         <summary>How to read this audit</summary>
         <p id="method"></p>
-        <p>Engagement rate (ER) divides displayed likes and comments by the follower count at the time of the audit. Profile ER is the median after filtering outliers with the 1.5×IQR rule. V3.1 uses up to 12 recent usable posts. V3.0 used the usable posts from the latest 12.</p>
+        <p>Engagement rate (ER) divides displayed likes and comments by the follower count at the time of the audit. Profile ER is the median after filtering outliers with the 1.5×IQR rule. V3.1 and V4 use up to 12 recent usable posts. V3.0 used the usable posts from the latest 12.</p>
         <p>Someone counts as engaged if the scanner saw them like or comment at least once. Missing identities and hidden counts can make activity look lower. An inactivity label only describes the scanned posts. It cannot tell you who viewed a post or who unfollowed you.</p>
-        <p>Changes use the earlier export as a baseline. “pp” means percentage points. Settings, available posts and coverage can differ between reports.</p>
+        <p>Changes use the earlier audit as a baseline. Dates indicate when the scan finished, or when the report was exported if no completion time was saved. “pp” means percentage points. Settings, available posts and coverage can differ between reports.</p>
       </details>
     </section>
     <section class="card browser" id="browser" hidden aria-label="Report details">
@@ -120,7 +120,7 @@
   <dialog id="files" aria-labelledby="fileTitle">
     <button class="close" aria-label="Close" data-close><svg><use href="#cross"/></svg></button>
     <h2 id="fileTitle">Open audit</h2>
-    <p>Use a JSON file saved with <b>Export JSON</b> in the V3 auditor. Files are processed locally and cleared on reload.</p>
+    <p>Choose a file saved with <b>Export JSON</b> in the V3 or V4 auditor. Reports are processed locally and cleared on reload.</p>
     <form id="importForm">
       <label id="nowFile">Latest audit<input id="latest" type="file" accept=".json,application/json"></label>
       <p id="currentLabel" hidden></p>
@@ -135,23 +135,33 @@
   <dialog id="scanner" aria-labelledby="scannerTitle">
     <button class="close" aria-label="Close" data-close><svg><use href="#cross"/></svg></button>
     <h2 id="scannerTitle">Get the scanner</h2>
-    <p>Run the read-only auditor in Chrome or Edge on a desktop. You can review the exported report here on any device.</p>
-    <div class="actions">
-      <button class="button primary" id="copy" disabled>Copy auditor code</button>
-      <a class="button" href="./instagram-engagement-auditor.js" download>Download JS</a>
+    <div id="nativeSetup" hidden>
+      <ol>
+        <li>Open <b>www.instagram.com</b> in Safari and sign in. On iPhone or iPad, use the page menu to enable Engagement Auditor and allow access to Instagram.</li>
+        <li>Open Engagement Auditor on that tab, choose your settings and start the scan. Keep Instagram open until the scan finishes.</li>
+        <li>Choose <b>Export JSON</b> and save the file to Files. Return here and tap <b>Open audit</b>. Choose <b>Compare</b> to add an earlier report for the same account.</li>
+      </ol>
+      <p>Scanning requires an internet connection. You can review and compare saved reports offline.</p>
     </div>
-    <p id="status" role="status"></p>
-    <ol>
-      <li>Review the source below, then copy the code. Only run code you trust.</li>
-      <li>Sign in to <a href="https://www.instagram.com/" target="_blank" rel="noopener">Instagram</a>. Open Developer Tools with <b>Ctrl + Shift + I</b> on Windows or <b>⌘ + ⌥ + I</b> on Mac.</li>
-      <li>Choose <b>Sources → Snippets → New snippet</b>. Paste the code and press <b>▶ Run</b>.</li>
-      <li>Check your settings and start the audit. Choose <b>Export JSON</b>, then return here and select <b>Open audit</b>.</li>
-    </ol>
-    <details id="sourceDetails">
-      <summary>View scanner source</summary>
-      <button class="link" id="select" disabled>Select all</button>
-      <pre tabindex="0"><code id="source"></code></pre>
-    </details>
+    <div id="desktopSetup">
+      <p>Run the read-only auditor in Chrome or Edge on a desktop. You can review the exported report here on any device.</p>
+      <div class="actions">
+        <button class="button primary" id="copy" disabled>Copy auditor code</button>
+        <a class="button" href="./instagram-engagement-auditor.js" download>Download JS</a>
+      </div>
+      <p id="status" role="status"></p>
+      <ol>
+        <li>Review the source below, then copy the code. Only run code you trust.</li>
+        <li>Sign in to <a href="https://www.instagram.com/" target="_blank" rel="noopener">Instagram</a>. Open Developer Tools with <b>Ctrl + Shift + I</b> on Windows or <b>⌘ + ⌥ + I</b> on Mac.</li>
+        <li>Choose <b>Sources → Snippets → New snippet</b>. Paste the code and press <b>▶ Run</b>.</li>
+        <li>Check your settings and start the audit. Choose <b>Export JSON</b>, then return here and select <b>Open audit</b>.</li>
+      </ol>
+      <details id="sourceDetails">
+        <summary>View scanner source</summary>
+        <button class="link" id="select" disabled>Select all</button>
+        <pre tabindex="0"><code id="source"></code></pre>
+      </details>
+    </div>
     <p>The scanner reads data available to your signed-in session. Instagram may limit requests or return partial data. Keep exports private.</p>
   </dialog>
 </body>

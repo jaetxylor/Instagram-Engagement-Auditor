@@ -1,0 +1,35 @@
+name: AuditFixture
+options:
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  GENERATE_INFOPLIST_FILE: YES
+  SWIFT_VERSION: "5.0"
+  TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  AuditFixture:
+    type: application
+    platform: iOS
+    sources:
+      - Fixture.swift
+      - path: content.js
+        buildPhase: resources
+      - path: audit.js
+        buildPhase: resources
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.jaetxylor.fixture.audit
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+    scheme:
+      testTargets:
+        - AuditFixtureTests
+  AuditFixtureTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - AuditFixtureTests.swift
+    dependencies:
+      - target: AuditFixture
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.jaetxylor.fixture.audit.tests
+      TEST_TARGET_NAME: AuditFixture

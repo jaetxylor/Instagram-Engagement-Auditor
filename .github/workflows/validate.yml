@@ -2,14 +2,14 @@ name: Validate
 
 on:
   push:
-    branches: [main]
+    branches: [main, v4-commercial-foundation]
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
-  syntax:
+  validate:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -20,11 +20,57 @@ jobs:
         with:
           node-version: 22
 
-      - name: Check JavaScript syntax
-        run: |
-          node --check instagram-engagement-auditor.js
-          node --check dashboard.mjs
-          node --check report.mjs
+      - name: Validate syntax, tests and distributable clients
+        run: npm run validate
 
-      - name: Test scanner and report comparisons offline
-        run: node --test test/*.test.mjs
+      - name: Upload V4 browser smoke-test bundle
+        if: success() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: instagram-engagement-auditor-v4-pr
+          path: dist/instagram-engagement-auditor-v4.js
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload V4 WebExtension smoke-test package
+        if: success() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: instagram-engagement-auditor-web-extension-pr
+          path: dist/web-extension/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Verify Safari upload ZIP
+        run: python3 scripts/package-safari.py
+
+      - name: Upload App Store Connect package
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: engagement-auditor-safari-upload
+          path: dist/Engagement-Auditor-Safari-*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  mobile-browsers:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build production resources
+        run: npm run build:extension
+      - name: Install test browsers
+        id: browsers
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps webkit chromium
+      - name: Exercise phone and tablet layouts in WebKit
+        run: PLAYWRIGHT_BROWSER=webkit npm run test:browser
+      - name: Exercise phone and tablet layouts in Chromium
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        run: PLAYWRIGHT_BROWSER=chromium npm run test:browser

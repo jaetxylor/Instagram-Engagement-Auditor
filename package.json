@@ -1,0 +1,24 @@
+{
+  "name": "instagram-engagement-auditor",
+  "version": "4.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-only Instagram engagement scanner and offline report comparisons for Safari and other browsers.",
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "test": "node --test test/*.test.mjs",
+    "build:browser": "node scripts/build-browser.mjs",
+    "build:extension": "node scripts/build-extension.mjs",
+    "build": "npm run build:browser && npm run build:extension",
+    "verify:browser": "node --check dist/instagram-engagement-auditor-v4.js && node scripts/verify-dist.mjs",
+    "verify:extension": "node --check dist/web-extension/content.js && node --check dist/web-extension/popup.js && node scripts/verify-extension.mjs",
+    "verify-dist": "npm run verify:browser && npm run verify:extension",
+    "validate": "npm run check && npm test && npm run build && npm run verify-dist",
+    "package:safari": "npm run build:extension && npm run verify:extension && python3 scripts/package-safari.py",
+    "test:browser": "node scripts/test-extension-browser.cjs"
+  },
+  "engines": {
+    "node": ">=22.2"
+  },
+  "license": "Apache-2.0"
+}
