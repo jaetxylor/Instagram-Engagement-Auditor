@@ -376,22 +376,51 @@ $("#clear").onclick = () => {
 
 const scanner = $("#scanner"), source = $("#source");
 for (const button of document.querySelectorAll("[data-close]")) button.onclick = () => button.closest("dialog").close();
-$("#how").onclick = $("#get").onclick = async () => {
-  files.close();
-  scanner.showModal();
-  if (source.textContent) return;
-  $("#status").textContent = "Loading the scanner…";
+const appleDevice = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let device = appleDevice ? "apple" : /Android/.test(navigator.userAgent) ? "android" : "desktop";
+let sourceRequest = 0;
+
+async function showDevice(next) {
+  device = next;
+  const apple = next === "apple", desktop = next === "desktop";
+  for (const b of $("#devices").children) b.setAttribute("aria-pressed", String(b.dataset.device === next));
+  $("#mobileSetup").hidden = desktop;
+  $("#desktopSetup").hidden = !desktop;
+  $("#appleSetup").hidden = $("#iosHelp").hidden = !apple;
+  $("#androidSetup").hidden = apple;
+  $("#deviceIntro").textContent = apple
+    ? "Set up once in Safari. After that, launch each audit from Instagram’s website."
+    : "Set up once in Firefox for Android. After that, launch each audit from Instagram’s website.";
+  $("#deviceInstall").textContent = apple
+    ? "Open the file below. On that page, open Userscripts from Safari’s extensions menu, review the code and tap Install. Allow access on the file page and Instagram when prompted."
+    : "Open the file below in Firefox. Review the script and choose Install in Violentmonkey.";
+  $("#sourceDetails").open = false;
+  $("#copy").disabled = $("#select").disabled = true;
+  $("#select").hidden = !desktop;
+  source.textContent = "";
+  $("#status").textContent = "Loading source…";
+  const request = ++sourceRequest;
   try {
-    const response = await fetch("./instagram-engagement-auditor.js", {cache:"no-store"});
+    const response = await fetch(desktop ? "./instagram-engagement-auditor.js" : $("#install").href, {cache:"no-store"});
     if (!response.ok) throw new Error();
     const code = await response.text();
-    if (!code.startsWith("(() => {") || !code.trim().endsWith("})();")) throw new Error();
+    if (request !== sourceRequest) return;
+    const prefix = desktop ? "(() => {" : "// ==UserScript==";
+    if (!code.startsWith(prefix) || !code.trim().endsWith("})();")) throw new Error();
     source.textContent = code;
-    $("#copy").disabled = $("#select").disabled = false;
+    $("#copy").disabled = $("#select").disabled = !desktop;
     $("#status").textContent = `V3.1 · ${format(code.length)} characters · Read-only`;
   } catch {
-    $("#status").textContent = "Could not load the source. Try downloading the JS file or reopen this dialog.";
+    if (request === sourceRequest) $("#status").textContent = "Could not load the source preview. Reopen this dialog to try again.";
   }
+}
+for (const b of $("#devices").children) b.onclick = () => showDevice(b.dataset.device);
+$("#how").onclick = $("#get").onclick = () => {
+  files.close();
+  scanner.showModal();
+  scanner.scrollTop = 0;
+  showDevice(device);
 };
 function selectSource() {
   $("#sourceDetails").open = true;

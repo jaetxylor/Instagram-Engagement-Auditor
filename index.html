@@ -130,29 +130,66 @@
       <div class="actions"><button class="button primary" id="read">Open audit</button>
         <button class="link" type="button" id="remove">Remove comparison</button></div>
     </form>
-    <p>Need a report? <button class="link" id="how">Get the desktop scanner</button></p>
+    <p>Need a report? <button class="link" id="how">Get the scanner</button></p>
   </dialog>
   <dialog id="scanner" aria-labelledby="scannerTitle">
     <button class="close" aria-label="Close" data-close><svg><use href="#cross"/></svg></button>
     <h2 id="scannerTitle">Get the scanner</h2>
-    <p>Run the read-only auditor in Chrome or Edge on a desktop. You can review the exported report here on any device.</p>
-    <div class="actions">
-      <button class="button primary" id="copy" disabled>Copy auditor code</button>
-      <a class="button" href="./instagram-engagement-auditor.js" download>Download JS</a>
+    <div id="devices" role="group" aria-label="Choose your device">
+      <button data-device="apple" aria-pressed="false">iPhone / iPad</button>
+      <button data-device="android" aria-pressed="false">Android</button>
+      <button data-device="desktop" aria-pressed="true">Desktop</button>
+    </div>
+    <div id="mobileSetup" hidden>
+      <p id="deviceIntro"></p>
+      <ol class="installSteps">
+        <li>
+          <div id="appleSetup">
+            <b>Enable Userscripts in Safari</b>
+            <p>Get <a href="https://apps.apple.com/app/id1463298887" target="_blank" rel="noopener">Userscripts</a> and open it once to set up its folder. In Safari, open the page menu and enable Userscripts in Manage Extensions.</p>
+          </div>
+          <div id="androidSetup">
+            <b>Add Violentmonkey to Firefox</b>
+            <p>In Firefox for Android, install <a href="https://addons.mozilla.org/android/addon/violentmonkey/" target="_blank" rel="noopener">Violentmonkey</a>. Review its permissions, including access to all websites, before deciding to continue.</p>
+          </div>
+        </li>
+        <li>
+          <b>Install the read-only scanner</b>
+          <p id="deviceInstall"></p>
+          <a class="button primary" id="install" href="./mobile/instagram-engagement-auditor.user.js" target="_blank" rel="noopener">Open installation file <svg><use href="#right"/></svg></a>
+        </li>
+        <li>
+          <b>Tap Audit on Instagram</b>
+          <p>Sign in at <a href="https://www.instagram.com/" rel="noopener" target="_blank">instagram.com</a> in the same browser. Reload the page, tap <strong>Audit</strong>, then <strong>Start read-only audit</strong>. Stay in the browser while it runs.</p>
+        </li>
+      </ol>
+      <details class="help">
+        <summary>Already installed or missing the button?</summary>
+        <p>Type www.instagram.com in the browser if a link opens the native app. Check that the extension and scanner are enabled for Instagram. Refresh to restore a dismissed button.</p>
+        <p id="iosHelp">If Safari only shows the code, open Userscripts from the extensions menu on the file page. You can also save the .user.js file in the folder shown by Userscripts, then open its Safari menu.</p>
+        <p>Switching apps pauses the scan. Tap Resume when you return. A reload or discarded tab loses progress. Use Export JSON to save a completed report, then Open audit on this dashboard.</p>
+      </details>
+    </div>
+    <div id="desktopSetup">
+      <p>Run the scanner in Chrome or Edge using a desktop snippet.</p>
+      <div class="actions">
+        <button class="button primary" id="copy" disabled>Copy auditor code</button>
+        <a class="button" href="./instagram-engagement-auditor.js" download>Download JS</a>
+      </div>
+      <ol>
+        <li>Review the source below, then copy the code. Only run code you trust.</li>
+        <li>Sign in to <a href="https://www.instagram.com/" target="_blank" rel="noopener">Instagram</a>. Open Developer Tools with <b>Ctrl + Shift + I</b> on Windows or <b>⌘ + ⌥ + I</b> on Mac.</li>
+        <li>Choose <b>Sources → Snippets → New snippet</b>. Paste the code and press <b>▶ Run</b>.</li>
+        <li>Check your settings and start the audit. Choose <b>Export JSON</b>, then return here and select <b>Open audit</b>.</li>
+      </ol>
     </div>
     <p id="status" role="status"></p>
-    <ol>
-      <li>Review the source below, then copy the code. Only run code you trust.</li>
-      <li>Sign in to <a href="https://www.instagram.com/" target="_blank" rel="noopener">Instagram</a>. Open Developer Tools with <b>Ctrl + Shift + I</b> on Windows or <b>⌘ + ⌥ + I</b> on Mac.</li>
-      <li>Choose <b>Sources → Snippets → New snippet</b>. Paste the code and press <b>▶ Run</b>.</li>
-      <li>Check your settings and start the audit. Choose <b>Export JSON</b>, then return here and select <b>Open audit</b>.</li>
-    </ol>
     <details id="sourceDetails">
       <summary>View scanner source</summary>
       <button class="link" id="select" disabled>Select all</button>
       <pre tabindex="0"><code id="source"></code></pre>
     </details>
-    <p>The scanner reads data available to your signed-in session. Instagram may limit requests or return partial data. Keep exports private.</p>
+    <p>Only install code you trust. The scanner reads your signed-in Instagram session after you start an audit. Instagram may limit requests or return partial data. Keep exports private.</p>
   </dialog>
 </body>
 </html>
