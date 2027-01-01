@@ -307,7 +307,10 @@ async function dashboard(page, json) {
   await page.goto(extension + '/index.html');
   await tap('#get');
   await at('#nativeSetup').waitFor();
-  assert.equal(await at('#desktopSetup').isVisible(), false);
+  for (const id of ['#devices', '#desktopSetup', '#mobileSetup', '#sourceDetails']) {
+    assert.equal(await at(id).isVisible(), false, id + ' should be hidden in the extension');
+  }
+  assert.equal(await at('#source').textContent(), '');
   await tap('#scanner .close');
   await tap('#openBtn');
   await at('#latest').setInputFiles(file(json));

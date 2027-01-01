@@ -11,7 +11,7 @@
    * Instagram's private web endpoints are undocumented and may change.
    */
 
-  const VERSION = "3.1.0";
+  const VERSION = "3.1.1";
   const PAGE_SIZE = 50;
   const APP_ID = "936619743392459";
   const CACHE_KEY = "iga_v3_profile_count_cache";
@@ -740,6 +740,9 @@
       phase("scoring","Rendering final audit…",75);
       phaseDone("scoring","Audit complete");
       S.running = false; controls(); $("#results").classList.remove("hidden"); $("#ratioCard").classList.remove("hidden"); renderAll();
+      if (window.matchMedia("(max-width:1050px), (pointer:coarse)").matches) {
+        $(".hero").scrollIntoView({ block:"start" });
+      }
       toast("Audit complete.","ok",5000);
     } catch (e) {
       S.running = false; controls();
@@ -850,6 +853,7 @@
     body.replaceChildren();
     if (!out.length) body.innerHTML = '<tr><td colspan="14">No matches. Try another group or clear your filters.</td></tr>';
 
+    const headings = body.closest("table").querySelectorAll("th");
     for(const r of out){
       const tr=document.createElement("tr");
       tr.innerHTML=`
@@ -861,15 +865,18 @@
         <td class="n">${Number.isFinite(r.followingToFollowers)?r.followingToFollowers.toFixed(2)+"×":(r.profileAvailable&&r.profileFollowers===0&&r.profileFollowing>0?"∞":"—")}</td>
         <td class="n">${Number.isFinite(r.deltaFollowing)?(r.deltaFollowing>0?"+":"")+r.deltaFollowing.toLocaleString():"—"}</td>
         <td>${esc(r.confidence)}${Number.isFinite(r.confidencePct)?` · ${r.confidencePct.toFixed(0)}%`:""}</td><td>${esc(r.status)}</td>`;
+      headings.forEach((th, i) => { tr.cells[i].dataset.label = th.textContent; });
       body.appendChild(tr);
     }
   }
 
   function renderCoverage() {
     const c=S.coverage||computeCoverage(), body=$("#coverageBody"); body.innerHTML="";
+    const headings = body.closest("table").querySelectorAll("th");
     pageOf(c.diagnostics, "postPage", "#postPager").forEach((d,i)=>{
       const p=d.post,l=p.coverage.likes,m=p.coverage.comments,tr=document.createElement("tr");
       tr.innerHTML=`<td>${S.postPage * PAGE_SIZE + i + 1}</td><td>${p.code?`<a target="_blank" rel="noopener noreferrer" href="/p/${encodeURIComponent(p.code)}/">${esc(p.code)}</a>`:esc(p.pk)}</td><td>${p.date?new Date(p.date).toLocaleDateString():"—"}</td><td class="n">${Number.isFinite(p.likeCount)?p.likeCount.toLocaleString():"—"}</td><td class="n">${l?.returned??"—"}</td><td class="n">${pct(l?.pct)}</td><td class="n">${Number.isFinite(p.commentCount)?p.commentCount.toLocaleString():"—"}</td><td class="n">${m?.returned??"—"}</td><td class="n">${pct(m?.pct)}</td><td class="n">${pct(d.combined)}</td>`;
+      headings.forEach((th, i) => { tr.cells[i].dataset.label = th.textContent; });
       body.appendChild(tr);
     });
     $("#coverageNote").textContent=`Known totals covered ${pct(c.overall)} · ${c.high}/${S.posts.length} posts at ≥90% · ${c.unknownPosts} unknown · ${c.level} confidence`;
@@ -916,14 +923,40 @@
     download(`instagram-engagement-audit-v3-${S.tab}.csv`,[h.join(","),...lines].join("\n"),"text/csv;charset=utf-8");
   }
 
-  function exportJSON(){
+  function jsonReport() {
     const { postLimit, likes, comments, refreshCounts, lowPct, lowPosts } = S.settings;
     const payload={
       meta:{tool:"Instagram Engagement Auditor",version:VERSION,accountId:S.me.id,settings:{postLimit,likes,comments,refreshCounts,lowPct,lowPosts},creator:"@jaetxylor",exportedAt:new Date().toISOString(),requests:S.requests,methodology:{engagementRate:"Profile engagement-rate estimate: per-post (likes+comments)/followers*100; up to 12 recent usable posts; transparent 1.5xIQR outlier filter; median of remaining values.",inactivity:"Zero observed interactions are classified according to identity-response coverage confidence.",profileRatio:"Optional enrichment compares profile following with profile followers for accounts you follow."}},
       profileMetrics:S.metrics,coverage:S.coverage,relationships:{followers:S.followers.size,following:S.following.size,mutuals:[...S.followers.keys()].filter(id=>S.following.has(id)).length},posts:S.posts,followers:allFollowerRows(),followingHigherThanFollowers:rows("ratioHigher"),currentView:filteredRows(),warnings:S.warnings
     };
     const stamp = payload.meta.exportedAt.slice(0,19).replace(/:/g, "-");
-    download(`instagram-engagement-audit-v3-${stamp}Z.json`,JSON.stringify(payload),"application/json;charset=utf-8");
+    return { name: `instagram-engagement-audit-v3-${stamp}Z.json`, text: JSON.stringify(payload) };
+  }
+
+  function exportJSON() {
+    const { name, text } = jsonReport();
+    download(name, text, "application/json;charset=utf-8");
+  }
+
+  function canShareReport() {
+    try {
+      return Boolean(navigator.share && navigator.canShare?.({
+        files: [new File(["{}"], "audit.json", {type:"application/json"})]
+      }));
+    } catch { return false; }
+  }
+
+  // Invoke the system sheet synchronously with the user's tap. A cancelled
+  // share is private and must never trigger a fallback download or a retry.
+  async function shareReport() {
+    try {
+      const { name, text } = jsonReport();
+      const files = [new File([text], name, { type:"application/json" })];
+      if (!navigator.canShare({ files })) throw new Error("File sharing unavailable");
+      await navigator.share({ files });
+    } catch (error) {
+      if (error.name !== "AbortError") toast("Cannot share this file. Use Export JSON to download it.", "warn");
+    }
   }
 
   async function copyNames() {
@@ -940,7 +973,7 @@
   function build(){
     const pager = id => `<div class="pager" id="${id}" hidden><button class="btn" data-step="-1">Previous</button><span aria-live="polite"></span><button class="btn" data-step="1">Next</button></div>`;
     S.host=document.createElement("div");S.host.style.cssText="position:fixed;inset:0;z-index:2147483647";document.documentElement.appendChild(S.host);S.shadow=S.host.attachShadow({mode:"open"});
-    S.shadow.innerHTML=`<style>
+    const styles = `
       *{box-sizing:border-box}
       button,input,select{font:inherit}
       button{cursor:pointer}
@@ -1001,23 +1034,16 @@
       .toast.warn{border-color:#facc1555}
       .toast.err{border-color:#ff565655}
       #toasts{pointer-events:none;position:fixed;right:16px;bottom:16px;display:grid;gap:7px;z-index:50;width:min(400px,calc(100vw - 32px))}
-      @media(max-width:1050px){.grid{grid-template-columns:1fr}
-      .side{position:static;max-height:none}
-      .stats,.metrics{grid-template-columns:repeat(3,1fr)}
-      }
-      @media(max-width:650px){.stats,.metrics{grid-template-columns:repeat(2,1fr)}
-      .phases{display:flex;flex-wrap:wrap}
-      .ratioGrid{grid-template-columns:1fr}
-      .top .sub{display:none}
-      }
+      .app{overscroll-behavior:contain;scroll-padding-top:90px;color-scheme:dark}
       .metrics{grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr))}
       .stats{grid-template-columns:repeat(auto-fit,minmax(min(115px,100%),1fr))}
       .row,.top,.status{flex-wrap:wrap;gap:8px}.top h1{font-size:clamp(17px,3vw,23px)}
       .btn.primary,.bar span{background:linear-gradient(105deg,#7440dc,#bc267a)}
       .stats span,.metrics span,.phase,.sub,small,.note,.method,th,.status{color:#acb4c4}
       .method,.note,.tab{font-size:12px}.btn,.tab{min-height:38px}
+      summary{padding:8px 0;color:#d4b5ff;cursor:pointer;font-weight:600}
       .pager:not([hidden]){display:flex;align-items:center;justify-content:center;gap:10px;padding:10px}
-      .table{overscroll-behavior:contain}.table th:not([data-sort]){cursor:default}
+      .table{overscroll-behavior-x:contain}.table th:not([data-sort]){cursor:default}
       th[aria-sort=descending]::after{content:" ↓"}th[aria-sort=ascending]::after{content:" ↑"}
       .person{position:sticky;left:0;background:#14171d}.person div{max-width:160px}
       .person a,.person small{overflow:hidden;text-overflow:ellipsis}
@@ -1025,26 +1051,113 @@
       .warnings{overflow-wrap:anywhere;max-height:14em;overflow:auto}
       .field,.row,.toolbar,.ratioGrid{min-width:0}input,select{max-width:100%;min-width:0}
       .toolbar input[type=text]{min-width:min(100%,200px)}
-      @media(max-width:650px){
-        .shell{padding:10px}.top{margin:-10px -10px 10px;padding:10px;flex-wrap:nowrap}
-        .phase{font-size:11px}.btn,input,select,.tab{min-height:42px}input,select{font-size:16px}
-        input[type=checkbox]{min-height:0}th[data-sort=username],.person{min-width:130px}.person div{max-width:110px}.person img,.person i{display:none}
-        .hero,.analytics,.ratio,.pad{padding:12px}.status{overflow-wrap:anywhere}
+      .btn[hidden]{display:none!important}
+      #json{background:#633aaf}
+      @media(max-width:1050px),(pointer:coarse){
+        .app{
+          --safe-top:env(safe-area-inset-top,0px);
+          --safe-bottom:env(safe-area-inset-bottom,0px);
+          padding:0 env(safe-area-inset-right) var(--safe-bottom) env(safe-area-inset-left);
+          scroll-padding-top:calc(78px + var(--safe-top));overflow-wrap:anywhere;
+        }
+        .shell{padding:12px}.top{margin:-12px -12px 12px;padding:calc(10px + var(--safe-top)) 12px 10px;flex-wrap:nowrap}
+        .top h1{font-size:18px}.top .sub{font-size:12px}
+        .grid,.main{grid-template-columns:minmax(0,1fr);gap:12px}
+        .side{position:static;max-height:none;display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;align-items:center}
+        .side h2,.side details,.side .actions,.side .note{grid-column:1/-1}
+        .side .field,.side .actions,.side .note,.ratioGrid .field{margin:0}
+        .side .row{justify-content:space-around}
+        .side>.field:first-of-type{grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px}
+        .side .refresh{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center}
+        .side .check{font-size:14px;font-weight:500}
+        .side summary{border-top:1px solid #ffffff16;padding:11px 0}
+        .side details .field{margin:8px 0}
+        .btn,.check,select,input:not([type=checkbox]),.tab,summary,th{min-height:44px;touch-action:manipulation}
+        input,select{font-size:16px}input[type=checkbox]{width:18px;height:18px;margin:0}
+        .side #pause:disabled,.side #stop:disabled{display:none}
+        .side:has(#stop:enabled){position:sticky;top:calc(70px + var(--safe-top));z-index:10;background:#14171d}
+        .side:has(#stop:enabled)>:not(.actions),.side:has(#stop:enabled) #start{display:none}
+        #pause:enabled,#ratioPause:enabled{background:#432879}
+        #stop:enabled,#ratioStop:enabled{background:#522230}
+        .hero{display:flex;flex-direction:column;order:-2}
+        .stats{order:1;grid-template-columns:repeat(4,minmax(0,1fr))}
+        .stats div:last-child{grid-column:span 2}
+        .main:has(#results.hidden)>:not(.hero){display:none}
+        #results{display:flex;flex-direction:column;order:-1}
+        #results .toolbar{order:-1;align-items:center}
+        #results .toolbar button{flex:1 1 auto}
+        .tabs{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain}
+        .tab{flex:none;font-size:13px;padding:6px 12px}
+        .tab b{margin-left:4px}.tab.active{background:#432879;border-color:#9570ec}
+        .ratioGrid{margin-top:10px}#clearCache{margin-top:10px}
+        #toasts .toast:not(:last-child){display:none}
+        #toasts{left:50%;transform:translateX(-50%);right:auto;bottom:calc(12px + var(--safe-bottom));width:min(400px,75vw)}
+        .table{max-height:65vh;max-height:65dvh;min-height:0}
+        table,thead,tbody{display:block;min-width:0}
+        thead{display:none}
+        #results thead{display:block;position:sticky;top:0;z-index:3;background:#101218}
+        #results thead tr{display:flex;align-items:center;overflow-x:auto;overscroll-behavior-x:contain}
+        #results thead tr::before{content:"Sort";flex:none;padding:0 12px;font-weight:700}
+        th[data-sort]{display:flex;align-items:center;position:static;min-width:0;flex:none;font-size:12px;text-transform:none;background:none}
+        th[aria-sort]:not([aria-sort=none]){color:#d4b5ff;background:#302443}
+        tbody tr{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;padding:12px;border-bottom:1px solid #ffffff20}
+        tbody tr:nth-child(even){background:#ffffff04}
+        td{white-space:normal;border:0;padding:0;min-width:0}
+        td::before{content:attr(data-label);display:block;color:#acb4c4;font-size:11px}
+        td.n{text-align:left;font-weight:600}td.n::before{font-weight:400}
+        td.person{position:static;background:none;min-width:0;grid-column:1/-3}
+        td.person::before{display:none}.person div{min-width:0;max-width:none}
+        .person a,.person small{overflow:visible}
+        .person a{display:flex;align-items:center;min-height:44px}
+        .person small{margin-top:-7px}
+        #tbody td:nth-child(2){grid-column:span 2;text-align:right}
+        #tbody td:nth-child(n+13){grid-column:span 3}
+        #tbody td[colspan]{grid-column:1/-1}
+        #coverageBody td:nth-child(n+2):nth-child(-n+3){grid-column:span 2}
+        #coverageBody td:last-child{grid-row:1;grid-column:-2/-1}
+        #coverageBody a{display:inline-block;min-height:44px}
       }
-    </style><main class="app"><div class="shell">
-      <header class="top"><div><h1>Instagram Engagement Auditor V3</h1><div class="sub credit">Read-only audit · Created by <a href="/jaetxylor/" target="_blank" rel="noopener noreferrer">@jaetxylor</a></div></div><div><span class="sub">Requests: <b id="requests">0</b></span>
+      @media(max-width:650px){
+        .shell{padding:8px}.top{margin:-8px -8px 8px}.grid,.main{gap:8px}
+        .top .sub,.top h1 span{display:none}.top h1{font-size:17px}
+        .hero,.analytics,.ratio,.pad{padding:12px}h2{font-size:17px}
+        .side{grid-template-columns:minmax(0,1fr);gap:4px}
+        .side .row{justify-content:flex-start;gap:20px}
+        .side .refresh{display:grid;gap:0}
+        .side .refresh small{padding-bottom:6px}
+        .phases{gap:4px;margin-top:8px}.phase{height:5px;padding:0;background:#343944;border:0}
+        .phase b{display:none}.phase.active{background:#a573ff}.phase.done{background:#74d3a1}
+        .status,.sub{font-size:13px}.stats,.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+        .stats div,.metrics div{padding:8px}.stats strong,.metrics strong{font-size:17px}
+        .ratioGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+        .ratioGrid .field,#ratioRun{grid-column:1/-1}
+        #results .toolbar input[type=text]{flex-basis:100%}
+        #resultCount{margin-left:auto}
+        #results .toolbar .btn{flex:1 1 45%;padding:8px 5px;font-size:13px}
+        #toasts{width:calc(100vw - 32px)}
+        tbody tr{grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 6px}
+        td.person{grid-column:1/-2}
+        #tbody td:nth-child(2){grid-column:span 1}
+        #tbody td:nth-child(13){grid-column:span 2}
+        #coverageBody td:last-child{grid-row:2}
+        .pager:not([hidden]){font-size:13px;gap:6px}
+      }
+    `;
+    S.shadow.innerHTML=`<main class="app"><div class="shell">
+      <header class="top"><div><h1><span>Instagram </span>Engagement Auditor<span> V3</span></h1><div class="sub credit">Read-only audit · Created by <a href="/jaetxylor/" target="_blank" rel="noopener noreferrer">@jaetxylor</a></div></div><div><span class="sub">Requests: <b id="requests">0</b></span>
       <button class="btn" id="close">Close</button></div></header>
       <div class="grid">
       <aside class="card pad side">
       <h2>Scan settings</h2>
       <div class="field"><label for="postLimit">Posts to scan</label><select id="postLimit" data-lock><option value="0">All returned posts</option><option value="12" selected>Latest 12</option><option value="24">Latest 24</option><option value="50">Latest 50</option><option value="100">Latest 100</option></select></div><div class="row"><label class="check"><input id="scanLikes" type="checkbox" checked data-lock> Likes</label><label class="check"><input id="scanComments" type="checkbox" checked data-lock> Comments</label></div>
-      <div class="field"><label class="check"><input id="refreshCounts" type="checkbox" checked data-lock> Refresh post totals</label><small>Checks displayed counts with one extra read per post.</small></div>
+      <div class="field refresh"><label class="check"><input id="refreshCounts" type="checkbox" checked data-lock> Refresh post totals</label><small>Checks displayed counts with one extra read per post.</small></div>
+      <details><summary>Low activity thresholds</summary>
       <div class="field"><label for="lowPct">Low participation below (%)</label><input id="lowPct" type="number" value="10" min="0" max="100" data-lock></div>
-      <div class="field"><label for="lowPosts">OR engaged posts ≤</label><input id="lowPosts" type="number" value="1" min="0" data-lock></div>
+      <div class="field"><label for="lowPosts">OR engaged posts ≤</label><input id="lowPosts" type="number" value="1" min="0" data-lock></div></details>
       <div class="actions"><button class="btn primary" id="start">Start read-only audit</button>
       <button class="btn" id="pause" disabled>Pause</button>
       <button class="btn" id="stop" disabled>Stop</button></div>
-      <div class="note">The tool reads data available to your logged-in browser session. It does not perform follow/unfollow or other account mutations.</div></aside>
+      <div class="note">Read-only. Keep this tab open and your device awake until the scan finishes.</div></aside>
       <section class="main">
       <div class="card hero">
       <h2>Engagement audit</h2>
@@ -1070,10 +1183,11 @@
       <button class="btn" id="clearCache">Clear 7-day ratio cache</button></div>
       <div class="card hidden" id="results"><div class="warnings hidden" id="warnings"><b>Audit notes</b><ul id="warningList"></ul></div>
       <div class="tabs">${[["all","All followers"],["inactiveHigh","High-conf inactive"],["inactiveLikely","Likely inactive"],["uncertain","Uncertain"],["low","Low observed"],["active","Active"],["nonfollowers","Not following back"],["fans","You don't follow"],["other","Other engagers"],["ratioHigher","Following > Followers"]].map(([k,l])=>`<button class="tab" data-tab="${k}">${l} <b>0</b></button>`).join("")}</div>
-      <div class="toolbar"><input id="search" type="text" aria-label="Search accounts" placeholder="Search username or name"><label class="check"><input id="mutualOnly" type="checkbox"> Mutuals only</label><span id="resultCount" class="sub">0 accounts</span>
+      <div class="toolbar"><input id="search" type="text" aria-label="Search accounts" placeholder="Search accounts"><label class="check"><input id="mutualOnly" type="checkbox"> Mutuals only</label><span id="resultCount" class="sub">0 accounts</span>
       <button class="btn" id="copy">Copy usernames</button>
       <button class="btn" id="csv">Export CSV</button>
-      <button class="btn" id="json">Export JSON</button></div>
+      <button class="btn" id="json">Export JSON</button>
+      <button class="btn" id="share" hidden>Share JSON</button></div>
       <div class="table">
       <table><thead><tr><th data-sort="username">Account</th><th data-sort="mutual">Relationship</th><th data-sort="likes">Likes</th><th data-sort="comments">Comments</th><th data-sort="engagedPosts">Posts engaged</th><th data-sort="participation">Participation</th><th data-sort="score">Score</th><th data-sort="last">Last observed</th><th data-sort="profileFollowers">Profile followers</th><th data-sort="profileFollowing">Profile following</th><th data-sort="followingToFollowers">Following/followers</th><th data-sort="deltaFollowing">Δ following</th><th data-sort="confidence">Confidence</th><th data-sort="status">Classification</th></tr></thead>
       <tbody id="tbody"></tbody></table></div>${pager("accountPager")}</div>
@@ -1083,7 +1197,16 @@
       <table><thead><tr><th>#</th><th>Post</th><th>Date</th><th>Displayed likes</th><th>Returned likers</th><th>Like coverage</th><th>Displayed comments</th><th>Returned comments</th><th>Comment coverage</th><th>Combined</th></tr></thead>
       <tbody id="coverageBody"></tbody></table></div>${pager("postPager")}</div></section></div></div><div id="toasts" role="status"></div></main>`;
 
-    $("#start").onclick = run;
+    if ("adoptedStyleSheets" in S.shadow && typeof CSSStyleSheet.prototype.replaceSync === "function") {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(styles);
+      S.shadow.adoptedStyleSheets = [sheet];
+    } else {
+      const style = document.createElement("style");
+      style.textContent = styles;
+      S.shadow.prepend(style);
+    }
+    $("#start").onclick = event => { if (event.isTrusted) run(); };
     $("#pause").onclick = () => { S.paused = !S.paused; controls(); };
     $("#stop").onclick = () => { S.cancelled = true; S.paused = false; S.controller?.abort(); };
     $("#close").onclick = destroy;
@@ -1097,7 +1220,9 @@
     $("#copy").onclick = copyNames;
     $("#csv").onclick = exportCSV;
     $("#json").onclick = exportJSON;
-    $("#ratioRun").onclick = runRatio;
+    $("#share").hidden = !canShareReport();
+    $("#share").onclick = event => { if (event.isTrusted) shareReport(); };
+    $("#ratioRun").onclick = event => { if (event.isTrusted) runRatio(); };
     $("#ratioPause").onclick = () => {
       S.ratioPaused = !S.ratioPaused;
       $("#ratioPause").textContent = S.ratioPaused ? "Resume" : "Pause";
