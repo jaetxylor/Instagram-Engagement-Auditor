@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Engagement Auditor</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <header><img src="icons/icon-96.png" alt="" width="40" height="40"><div><h1>Engagement Auditor</h1><small>For Instagram · 4.0</small></div></header>
+  <main>
+    <section id="status-card" role="status" aria-live="polite">
+      <h2 id="status-title">Checking this tab…</h2>
+      <p id="status-copy">Stay on Instagram while scanning.</p>
+    </section>
+    <button id="launch" disabled>Run Engagement Audit</button>
+    <button id="open-instagram" hidden>Open Instagram</button>
+    <button id="reports" class="secondary">Open saved reports</button>
+    <button id="close" class="secondary" hidden>Close auditor</button>
+    <details>
+      <summary>Privacy &amp; safety</summary>
+      <p>Scans read data through your signed-in Instagram tab. No automated follows, likes or messages. Progress and cached counts can remain in site storage. Exported files may include usernames and comment text. Share them only with people you trust.</p>
+    </details>
+  </main>
+</body>
+</html>

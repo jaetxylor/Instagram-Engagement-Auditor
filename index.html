@@ -93,9 +93,9 @@
       <details class="card notes">
         <summary>How to read this audit</summary>
         <p id="method"></p>
-        <p>Engagement rate (ER) divides displayed likes and comments by the follower count at the time of the audit. Profile ER is the median after filtering outliers with the 1.5×IQR rule. V3.1 uses up to 12 recent usable posts. V3.0 used the usable posts from the latest 12.</p>
+        <p>Engagement rate (ER) divides displayed likes and comments by the follower count at the time of the audit. Profile ER is the median after filtering outliers with the 1.5×IQR rule. V3.1 and V4 use up to 12 recent usable posts. V3.0 used the usable posts from the latest 12.</p>
         <p>Someone counts as engaged if the scanner saw them like or comment at least once. Missing identities and hidden counts can make activity look lower. An inactivity label only describes the scanned posts. It cannot tell you who viewed a post or who unfollowed you.</p>
-        <p>Changes use the earlier export as a baseline. “pp” means percentage points. Settings, available posts and coverage can differ between reports.</p>
+        <p>Changes use the earlier audit as a baseline. Dates indicate when the scan finished, or when the report was exported if no completion time was saved. “pp” means percentage points. Settings, available posts and coverage can differ between reports.</p>
       </details>
     </section>
     <section class="card browser" id="browser" hidden aria-label="Report details">
@@ -120,7 +120,7 @@
   <dialog id="files" aria-labelledby="fileTitle">
     <button class="close" aria-label="Close" data-close><svg><use href="#cross"/></svg></button>
     <h2 id="fileTitle">Open audit</h2>
-    <p>Use a JSON file saved with <b>Export JSON</b> in the V3 auditor. Files are processed locally and cleared on reload.</p>
+    <p>Choose a file saved with <b>Export JSON</b> in the V3 or V4 auditor. Reports are processed locally and cleared on reload.</p>
     <form id="importForm">
       <label id="nowFile">Latest audit<input id="latest" type="file" accept=".json,application/json"></label>
       <p id="currentLabel" hidden></p>
@@ -135,6 +135,14 @@
   <dialog id="scanner" aria-labelledby="scannerTitle">
     <button class="close" aria-label="Close" data-close><svg><use href="#cross"/></svg></button>
     <h2 id="scannerTitle">Get the scanner</h2>
+    <div id="nativeSetup" hidden>
+      <ol>
+        <li>Open <b>www.instagram.com</b> in Safari and sign in. On iPhone or iPad, use the page menu to enable Engagement Auditor and allow access to Instagram.</li>
+        <li>Open Engagement Auditor on that tab, choose your settings and start the scan. Keep Instagram open until the scan finishes.</li>
+        <li>Choose <b>Export JSON</b> and save the file to Files. Return here and tap <b>Open audit</b>. Choose <b>Compare</b> to add an earlier report for the same account.</li>
+      </ol>
+      <p>Scanning requires an internet connection. You can review and compare saved reports offline.</p>
+    </div>
     <div id="devices" role="group" aria-label="Choose your device">
       <button data-device="apple" aria-pressed="false">iPhone / iPad</button>
       <button data-device="android" aria-pressed="false">Android</button>

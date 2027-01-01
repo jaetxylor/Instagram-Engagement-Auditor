@@ -8,11 +8,17 @@ A read-only browser-based Instagram audit tool for analyzing follower relationsh
 
 Created by [@jaetxylor](https://github.com/jaetxylor).
 
+## Safari extension beta for iPhone and iPad
+
+This repository packages Engagement Auditor 4.0.0 for Safari with the V3.1 scanner improvements and an offline report viewer. After installing a signed build, enable the extension, open Instagram in Safari and choose **Run Engagement Audit**. No userscript manager is needed. Start with Quick, keep the tab visible and review the coverage notes. Saved progress uses browser site storage. Export JSON to Files for comparisons.
+
+See the [TestFlight preparation and device checklist](docs/TESTFLIGHT.md) and [mobile guide](docs/MOBILE_AND_EXTENSIONS.md). The unsigned resources ZIP requires Apple packaging before it can be installed.
+
 ## Review a saved audit
 
-Open the [dashboard](https://jaetxylor.github.io/Instagram-Engagement-Auditor/) on a desktop, iPad or phone. The first screen uses fictional sample data. You can explore it without signing in.
+Use **Open saved reports** in the extension for V3.0, V3.1 and V4 JSON files. For the public V3 scanner, open the [dashboard](https://jaetxylor.github.io/Instagram-Engagement-Auditor/) on a desktop, iPad or phone. The first screen uses fictional sample data. You can explore it without signing in.
 
-1. Choose **Open audit** to read a full V3.0 or V3.1 JSON export (up to 50 MiB per file). CSV and Instagram's own data downloads use different formats.
+1. Choose **Open audit** to read a full V3.0, V3.1 or V4 JSON export (up to 50 MiB per file). CSV and Instagram's own data downloads use different formats.
 2. Switch between engagement rate, likes and comments for up to 24 recent posts. A gap means a count was unavailable. **Posts** includes all scanned posts.
 3. Select a group in the engagement chart to explore followers. Search by name or handle, sort results and export the full filtered list as CSV.
 4. Choose **Compare** to add a report exported earlier for the same account. You can also open two reports together from the sample dashboard. V3.1 checks the account IDs. V3.0 lacks this identifier, so confirm the accounts match before proceeding.
@@ -37,7 +43,7 @@ The viewer processes files in memory and ignores imported avatar URLs. Reload th
 
 ## Scan directly on a phone or iPad
 
-The mobile scanner runs on Instagram’s website in the browser where you sign in. It needs a userscript manager, a browser extension that can run code on webpages. The dashboard alone cannot read an Instagram session. The native Instagram app does not host the scanner.
+The V3.1 mobile scanner runs on Instagram’s website in the browser where you sign in. It needs a userscript manager, a browser extension that can run code on webpages. The dashboard alone cannot read an Instagram session. The native Instagram app does not host the scanner.
 
 ### iPhone and iPad
 
@@ -221,11 +227,11 @@ This project is independent and is not affiliated with, endorsed by, sponsored b
 
 ## Development
 
-The scanner is a standalone JavaScript snippet. The GitHub Pages dashboard uses `index.html`, `dashboard.css`, `dashboard.mjs` and `report.mjs`. Serve the repository root over HTTP so the browser can load the modules and fetch the scanner from the same origin. No build step or third-party dependencies are needed.
+The V3.1 desktop scanner is a standalone JavaScript snippet. The GitHub Pages dashboard uses `index.html`, `dashboard.css`, `dashboard.mjs` and `report.mjs`. Serve the repository root over HTTP so the browser can load the modules and fetch the scanner from the same origin. No build step or third-party dependencies are needed.
 
 The installable file in `mobile/instagram-engagement-auditor.user.js` is committed so a browser can open it directly. Edit `mobile/launcher.js` or the root scanner, keep their version numbers aligned and run `node scripts/build-mobile.mjs` after changes. The build embeds the exact scanner source inside the launcher. CI checks that the generated file is current.
 
-Run the checks with Node.js 22 or newer.
+Run the full checks with Node.js 22.2 or newer using `npm run validate`. Build the upload ZIP with `npm run package:safari` and Python 3. For the desktop scanner, mobile userscript and viewer, run the following checks.
 
 ```bash
 node --check instagram-engagement-auditor.js
